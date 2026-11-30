@@ -67,14 +67,15 @@ enum MirrorOutboundImages {
         let mediaType: String
     }
 
-    /// Scaled to `maxDimension` and re-encoded: PNG input stays PNG if it fits `targetRawBytes`,
-    /// otherwise the smaller of JPEG (transparency on white) and PNG. Nil when nothing needs doing,
-    /// the image is animated or not png/jpeg/webp, or re-encoding does not make it smaller.
+    /// Scaled to `maxDimension` and re-encoded: PNG input stays PNG if that fits `targetRawBytes`
+    /// and is smaller, otherwise the smaller of JPEG (transparency on white) and PNG. Nil when
+    /// nothing needs doing, the image is animated or not png/jpeg/webp, or nothing gets smaller.
     static func shrink(base64: String, mediaType: String) -> Shrunk? {
         guard ["image/png", "image/jpeg", "image/webp"].contains(mediaType),
               let raw = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(raw as CFData, nil),
-              CGImageSourceGetCount(source) == 1, // an animated PNG or WebP keeps its frames
+              // An animated PNG or WebP keeps its frames; a multi-image (MPO) JPEG is still a photo.
+              mediaType == "image/jpeg" || CGImageSourceGetCount(source) == 1,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
