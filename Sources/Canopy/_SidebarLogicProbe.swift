@@ -15810,14 +15810,15 @@ enum SidebarLogicProbe {
 
         // Mirror outbound images: a pasted screenshot shrunk before the line leaves a mirror pane.
         do {
-            /// Noise, so PNG cannot compress it, with a fully transparent `clear`×`clear` corner.
-            func noisePNG(width: Int, height: Int, clear: Int) -> Data {
+            /// Noise, so PNG cannot compress it, with a fully transparent `clear`×`clear` corner;
+            /// `noisyAlpha` makes alpha noise too, a quarter more bytes PNG cannot compress.
+            func noisePNG(width: Int, height: Int, clear: Int, noisyAlpha: Bool = false) -> Data {
                 var pixels = [UInt8](repeating: 0, count: width * height * 4)
                 pixels.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
                 for y in 0..<height { for x in 0..<width {
                     let i = (y * width + x) * 4
                     if x < clear && y < clear { pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0 }
-                    else { pixels[i + 3] = 255 }
+                    else if !noisyAlpha { pixels[i + 3] = 255 }
                 } }
                 let provider = CGDataProvider(data: Data(pixels) as CFData)!
                 let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
@@ -15880,7 +15881,7 @@ enum SidebarLogicProbe {
             } else {
                 record("outbound images: ImageIO writes a transparent area as white in the JPEG, not black", false, "no image")
             }
-            let heavy = userLine(noisePNG(width: 1900, height: 1900, clear: 0))
+            let heavy = userLine(noisePNG(width: 1900, height: 1900, clear: 0, noisyAlpha: true))
             let heavyImage = sent(heavy).flatMap(firstImage)
             record("outbound images: an image within maxDimension but over the raw target is re-encoded at its own size",
                    heavy.count > NDJSONLineBuffer.maxLineBytes && heavyImage.map { $0.image.width == 1900 && $0.image.height == 1900 } == true,
