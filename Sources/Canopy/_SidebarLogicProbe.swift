@@ -15808,6 +15808,142 @@ enum SidebarLogicProbe {
                    out.count == 1 && out[0].count == 3_000_000 && Date().timeIntervalSince(start) < 1.0)
         }
 
+        // Mirror outbound images: a pasted screenshot shrunk before the line leaves a mirror pane.
+        do {
+            /// Noise, so PNG cannot compress it, with a fully transparent `clear`×`clear` corner;
+            /// `noisyAlpha` makes alpha noise too, a quarter more bytes PNG cannot compress.
+            func noisePNG(width: Int, height: Int, clear: Int, noisyAlpha: Bool = false) -> Data {
+                var pixels = [UInt8](repeating: 0, count: width * height * 4)
+                pixels.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+                for y in 0..<height { for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    if x < clear && y < clear { pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0 }
+                    else if !noisyAlpha { pixels[i + 3] = 255 }
+                } }
+                let provider = CGDataProvider(data: Data(pixels) as CFData)!
+                let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+                let out = NSMutableData()
+                let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+                return out as Data
+            }
+            /// The shape the extension's webview sends for a prompt with one pasted image.
+            func userLine(_ png: Data) -> Data {
+                let message: [String: Any] = ["type": "io_message", "channelId": "c1", "done": false, "message": [
+                    "type": "user", "message": ["role": "user", "content": [
+                        ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]],
+                        ["type": "text", "text": "look at this"],
+                    ]],
+                ]]
+                return try! JSONSerialization.data(withJSONObject: message)
+            }
+            func firstImage(_ line: Data) -> (mediaType: String, image: CGImage, text: String?)? {
+                guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      let outer = root["message"] as? [String: Any], let inner = outer["message"] as? [String: Any],
+                      let content = inner["content"] as? [[String: Any]],
+                      let source = content.first?["source"] as? [String: Any],
+                      let mediaType = source["media_type"] as? String, let b64 = source["data"] as? String,
+                      let raw = Data(base64Encoded: b64),
+                      let src = CGImageSourceCreateWithData(raw as CFData, nil),
+                      let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+                return (mediaType, image, content.last?["text"] as? String)
+            }
+            let big = userLine(noisePNG(width: 2600, height: 1700, clear: 200))
+            record("outbound images: the fixture reproduces the failure, a line over the server's limit",
+                   big.count > NDJSONLineBuffer.maxLineBytes, "\(big.count)")
+            /// The line `outboundLine` would put on the socket, without its newline; nil when it refuses.
+            func sent(_ line: Data) -> Data? {
+                guard case .send(let bytes) = MirrorOutboundImages.outboundLine(line), bytes.last == 0x0A else { return nil }
+                return bytes.dropLast()
+            }
+            let shrunk = sent(big)
+            let decoded = shrunk.flatMap(firstImage)
+            record("outbound images: the pane sends the line, shrunk to fit the server's limit",
+                   shrunk.map { $0.count <= NDJSONLineBuffer.maxLineBytes } == true, "\(shrunk?.count ?? -1)")
+            let expectedHeight = (1700 * MirrorOutboundImages.maxDimension + 1300) / 2600
+            record("outbound images: the image is scaled so its longest side is the CLI's maxDimension, aspect kept",
+                   decoded.map { $0.image.width == MirrorOutboundImages.maxDimension && abs($0.image.height - expectedHeight) <= 1 } == true,
+                   "\(decoded.map { "\($0.image.width)×\($0.image.height)" } ?? "nil")")
+            record("outbound images: a PNG still over the raw target is re-encoded as JPEG, and the text block survives",
+                   decoded?.mediaType == "image/jpeg" && decoded?.text == "look at this")
+            if let image = decoded?.image {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                // Draw so the image's top-left pixel (the transparent corner) lands on the 1×1 context.
+                ctx.draw(image, in: CGRect(x: 0, y: 1 - image.height, width: image.width, height: image.height))
+                record("outbound images: ImageIO writes a transparent area as white in the JPEG, not black",
+                       pixel[0] > 240 && pixel[1] > 240 && pixel[2] > 240, "\(pixel)")
+            } else {
+                record("outbound images: ImageIO writes a transparent area as white in the JPEG, not black", false, "no image")
+            }
+            let heavy = userLine(noisePNG(width: 1900, height: 1900, clear: 0, noisyAlpha: true))
+            let heavyImage = sent(heavy).flatMap(firstImage)
+            record("outbound images: an image within maxDimension but over the raw target is re-encoded at its own size",
+                   heavy.count > NDJSONLineBuffer.maxLineBytes && heavyImage.map { $0.image.width == 1900 && $0.image.height == 1900 } == true,
+                   "\(heavy.count) \(heavyImage.map { "\($0.image.width)×\($0.image.height)" } ?? "nil")")
+            // A line under the limit is sent as is, even with an image over the CLI's limits, so the
+            // CLI still downsamples it and tells the model its original size.
+            let underLimit = userLine(noisePNG(width: MirrorOutboundImages.maxDimension + 200, height: 900, clear: 0))
+            record("outbound images: a line under the server's limit is sent byte for byte, its large image untouched",
+                   underLimit.count <= NDJSONLineBuffer.maxLineBytes && sent(underLimit) == underLimit, "\(underLimit.count)")
+            // A compressible screenshot over maxDimension stays a PNG once scaled.
+            do {
+                let width = MirrorOutboundImages.maxDimension * 2, height = MirrorOutboundImages.maxDimension * 3 / 2
+                let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+                ctx.fill(CGRect(x: 100, y: 100, width: 900, height: 400))
+                let out = NSMutableData()
+                let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
+                CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+                CGImageDestinationFinalize(dest)
+                let result = MirrorOutboundImages.shrink(base64: (out as Data).base64EncodedString(), mediaType: "image/png")
+                let resultWidth = result.flatMap { Data(base64Encoded: $0.base64) }
+                    .flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }?[kCGImagePropertyPixelWidth] as? Int
+                record("outbound images: a compressible PNG over maxDimension is scaled and stays a PNG",
+                       result?.mediaType == "image/png" && resultWidth == MirrorOutboundImages.maxDimension,
+                       "\(result?.mediaType ?? "nil") \(resultWidth ?? -1)")
+            }
+            /// Two frames over maxDimension, as a GIF or an animated PNG.
+            func animated(_ type: UTType) -> Data {
+                let ctx = CGContext(data: nil, width: MirrorOutboundImages.maxDimension + 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                let out = NSMutableData()
+                let dest = CGImageDestinationCreateWithData(out, type.identifier as CFString, 2, nil)!
+                CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+                ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+                CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+                CGImageDestinationFinalize(dest)
+                return out as Data
+            }
+            let gif = animated(.gif), apng = animated(.png)
+            let frames = { (d: Data) in CGImageSourceCreateWithData(d as CFData, nil).map(CGImageSourceGetCount) ?? 0 }
+            record("outbound images: a GIF is never re-encoded (it would lose its frames)",
+                   frames(gif) == 2 && MirrorOutboundImages.shrink(base64: gif.base64EncodedString(), mediaType: "image/gif") == nil)
+            record("outbound images: an animated PNG over maxDimension is not flattened to its first frame",
+                   frames(apng) == 2 && MirrorOutboundImages.shrink(base64: apng.base64EncodedString(), mediaType: "image/png") == nil,
+                   "frames \(frames(apng))")
+            // The server takes a line of exactly maxLineBytes (newline not counted) and drops one byte more.
+            func padded(_ count: Int) -> Data {
+                let head = Data("{\"type\":\"io_message\",\"text\":\"".utf8), tail = Data("\"}".utf8)
+                return head + Data(repeating: UInt8(ascii: "a"), count: count - head.count - tail.count) + tail
+            }
+            let limit = NDJSONLineBuffer.maxLineBytes
+            record("outbound images: a line of exactly the server's limit is sent, with its newline",
+                   sent(padded(limit))?.count == limit)
+            record("outbound images: a line one byte over the limit is refused, not sent",
+                   MirrorOutboundImages.outboundLine(padded(limit + 1)) == .tooBig(bytes: limit + 1))
+        }
+
         // Mirror wire: the Z frame beside plain lines, and the encode/decode pair around it.
         do {
             let small = Data("{\"type\":\"stream_event\"}".utf8)
