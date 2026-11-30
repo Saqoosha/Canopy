@@ -15808,6 +15808,80 @@ enum SidebarLogicProbe {
                    out.count == 1 && out[0].count == 3_000_000 && Date().timeIntervalSince(start) < 1.0)
         }
 
+        // Mirror outbound images: a pasted screenshot shrunk before the line leaves a mirror pane.
+        do {
+            /// Noise, so PNG cannot compress it, with a fully transparent `clear`×`clear` corner.
+            func noisePNG(width: Int, height: Int, clear: Int) -> Data {
+                var pixels = [UInt8](repeating: 0, count: width * height * 4)
+                pixels.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+                for y in 0..<height { for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    if x < clear && y < clear { pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0 }
+                    else { pixels[i + 3] = 255 }
+                } }
+                let provider = CGDataProvider(data: Data(pixels) as CFData)!
+                let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+                let out = NSMutableData()
+                let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+                return out as Data
+            }
+            /// The shape the extension's webview sends for a prompt with one pasted image.
+            func userLine(_ png: Data) -> Data {
+                let message: [String: Any] = ["type": "io_message", "channelId": "c1", "done": false, "message": [
+                    "type": "user", "message": ["role": "user", "content": [
+                        ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]],
+                        ["type": "text", "text": "look at this"],
+                    ]],
+                ]]
+                return try! JSONSerialization.data(withJSONObject: message)
+            }
+            func firstImage(_ line: Data) -> (mediaType: String, image: CGImage, text: String?)? {
+                guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      let outer = root["message"] as? [String: Any], let inner = outer["message"] as? [String: Any],
+                      let content = inner["content"] as? [[String: Any]],
+                      let source = content.first?["source"] as? [String: Any],
+                      let mediaType = source["media_type"] as? String, let b64 = source["data"] as? String,
+                      let raw = Data(base64Encoded: b64),
+                      let src = CGImageSourceCreateWithData(raw as CFData, nil),
+                      let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+                return (mediaType, image, content.last?["text"] as? String)
+            }
+            let big = userLine(noisePNG(width: 2600, height: 1700, clear: 200))
+            record("outbound images: the fixture reproduces the failure, a line over the server's limit",
+                   big.count > NDJSONLineBuffer.maxLineBytes, "\(big.count)")
+            let shrunk = MirrorOutboundImages.shrinking(line: big)
+            let decoded = firstImage(shrunk)
+            record("outbound images: the shrunk line fits the server's limit",
+                   shrunk.count <= NDJSONLineBuffer.maxLineBytes, "\(shrunk.count)")
+            record("outbound images: the image is scaled so its longest side is the CLI's maxDimension, aspect kept",
+                   decoded.map { $0.image.width == MirrorOutboundImages.maxDimension && abs($0.image.height - 1308) <= 1 } == true,
+                   "\(decoded.map { "\($0.image.width)×\($0.image.height)" } ?? "nil")")
+            record("outbound images: a PNG still over the raw target is re-encoded as JPEG, and the text block survives",
+                   decoded?.mediaType == "image/jpeg" && decoded?.text == "look at this")
+            if let image = decoded?.image {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                // Draw so the image's top-left pixel (the transparent corner) lands on the 1×1 context.
+                ctx.draw(image, in: CGRect(x: 0, y: 1 - image.height, width: image.width, height: image.height))
+                record("outbound images: a transparent area becomes white in the JPEG, not black",
+                       pixel[0] > 240 && pixel[1] > 240 && pixel[2] > 240, "\(pixel)")
+            } else {
+                record("outbound images: a transparent area becomes white in the JPEG, not black", false, "no image")
+            }
+            let small = userLine(noisePNG(width: 900, height: 700, clear: 0))
+            record("outbound images: a line with an image inside both limits is passed through byte for byte",
+                   small.count >= MirrorOutboundImages.scanThreshold && MirrorOutboundImages.shrinking(line: small) == small)
+            let gif = Data("GIF89a".utf8).base64EncodedString()
+            record("outbound images: a GIF is never re-encoded (it would lose its frames)",
+                   MirrorOutboundImages.shrink(base64: gif, mediaType: "image/gif") == nil)
+        }
+
         // Mirror wire: the Z frame beside plain lines, and the encode/decode pair around it.
         do {
             let small = Data("{\"type\":\"stream_event\"}".utf8)

@@ -79,6 +79,8 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
     nonisolated(unsafe) private let connection: NWConnection
     nonisolated(unsafe) private let lineBuffer = NDJSONLineBuffer(acceptsCompressed: true)
     private let queue = DispatchQueue(label: "sh.saqoo.Canopy.MirrorAttach")
+    /// Every outbound line, in order; `MirrorOutboundImages` can take a moment on a large image.
+    private let sendQueue = DispatchQueue(label: "sh.saqoo.Canopy.MirrorAttach.send")
     private weak var webView: WKWebView?
     private let sessionId: String
     /// The daemon's `OpenSession.id`, when known; outranks `sessionId` at attach.
@@ -405,13 +407,29 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
             logger.error("[mirror-attach] send serialize failed: \(error.localizedDescription, privacy: .public)")
             return
         }
-        var line = data
-        line.append(0x0A)
-        connection.send(content: line, completion: .contentProcessed { error in
-            if let error {
-                logger.error("[mirror-attach] send failed: \(error.localizedDescription, privacy: .public)")
+        let kind = (payload["request"] as? [String: Any])?["type"] as? String ?? payload["type"] as? String ?? "-"
+        // One serial queue for every line keeps them in order while an image is shrunk off main.
+        sendQueue.async { [connection, weak self] in
+            var line = MirrorOutboundImages.shrinking(line: data)
+            // The server drops the whole connection on a line over its limit (`NDJSONLineBuffer`),
+            // so a line that still does not fit is refused here and only this message is lost.
+            guard line.count <= NDJSONLineBuffer.maxLineBytes else {
+                let megabytes = line.count >> 20
+                logger.error("[mirror-attach] not sent: \(kind, privacy: .public) is \(line.count, privacy: .public) bytes, over \(NDJSONLineBuffer.maxLineBytes, privacy: .public)")
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.onUIFrame?(.errorBanner("Not sent: this message is \(megabytes) MB, more than the \(NDJSONLineBuffer.maxLineBytes >> 20) MB a session connection carries. Attach a smaller file, or pass its path instead."))
+                    }
+                }
+                return
             }
-        })
+            line.append(0x0A)
+            connection.send(content: line, completion: .contentProcessed { error in
+                if let error {
+                    logger.error("[mirror-attach] send failed: \(error.localizedDescription, privacy: .public)")
+                }
+            })
+        }
     }
 }
 
