@@ -3,27 +3,37 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Shrinks the base64 images in a webview → host line before a mirror pane sends it.
+/// Keeps a mirror pane's webview → host line under the server's limit by shrinking its images.
 ///
-/// The webview puts a pasted image into its message as the file's own bytes, unscaled. A
-/// 4516×2984 CleanShot PNG was 14.1 MB, 18.8 MB as base64, and the daemon's `MirrorServer`
-/// drops a connection on any line over `NDJSONLineBuffer.maxLineBytes` (16 MiB), so the pane
-/// lost its session on every send (2026-11-30).
-///
-/// Nothing is lost by shrinking here: the CLI downsamples an image past its own limits before
-/// the API sees it, and only the shrunk copy reaches the transcript. The limits below are the
-/// CLI's defaults (2.1.332: `maxWidth: 2000, maxHeight: 2000, targetRawSize: 3932160`); a model
-/// with tighter `image_limits` is still handled by the CLI.
+/// The webview puts a pasted image into its message unscaled, and `MirrorServer` drops the
+/// connection on a line over `NDJSONLineBuffer.maxLineBytes`: a 14.1 MB CleanShot PNG did that
+/// on every send (2026-11-30). Only a line over the limit is touched. Below it the CLI does its
+/// own downsampling, which also tells the model the original size, and a pre-shrunk image
+/// would lose that note. The limits are the CLI's defaults (2.1.332: `maxWidth: 2000,
+/// maxHeight: 2000, targetRawSize: 3932160`).
 enum MirrorOutboundImages {
     static let maxDimension = 2000
     static let targetRawBytes = 3_932_160
-    /// A line below this holds no image worth shrinking, so it is sent without being parsed.
-    static let scanThreshold = 1 << 20
 
-    /// `line` with every oversized base64 image in it shrunk, or `line` unchanged.
+    enum Outbound: Equatable {
+        /// The bytes to put on the socket, newline included.
+        case send(Data)
+        /// Still over the server's limit after shrinking; sending it would cost the connection.
+        case tooBig(bytes: Int)
+    }
+
+    /// What a mirror pane sends for one serialized line: as is when it fits
+    /// `NDJSONLineBuffer.maxLineBytes` (measured without the newline), else shrunk, else refused.
+    static func outboundLine(_ line: Data) -> Outbound {
+        var out = line.count <= NDJSONLineBuffer.maxLineBytes ? line : shrinking(line: line)
+        guard out.count <= NDJSONLineBuffer.maxLineBytes else { return .tooBig(bytes: out.count) }
+        out.append(0x0A)
+        return .send(out)
+    }
+
+    /// `line` with every base64 image over the CLI's limits shrunk, or `line` unchanged.
     static func shrinking(line: Data) -> Data {
-        guard line.count >= scanThreshold,
-              let object = try? JSONSerialization.jsonObject(with: line) else { return line }
+        guard let object = try? JSONSerialization.jsonObject(with: line) else { return line }
         var changed = false
         let rewritten = walk(object, changed: &changed)
         guard changed, let data = try? JSONSerialization.data(withJSONObject: rewritten) else { return line }
@@ -57,14 +67,14 @@ enum MirrorOutboundImages {
         let mediaType: String
     }
 
-    /// The image scaled to fit `maxDimension` and re-encoded: as PNG when a PNG still fits
-    /// `targetRawBytes`, else as JPEG (ImageIO writes
-    /// transparent pixels as white; the probe checks it). Nil when the image is within both limits, is a
-    /// type this does not re-encode (GIF keeps its frames), or does not decode.
+    /// Scaled to `maxDimension` and re-encoded: PNG input stays PNG if it fits `targetRawBytes`,
+    /// otherwise the smaller of JPEG (transparency on white) and PNG. Nil when nothing needs doing,
+    /// the image is animated or not png/jpeg/webp, or re-encoding does not make it smaller.
     static func shrink(base64: String, mediaType: String) -> Shrunk? {
         guard ["image/png", "image/jpeg", "image/webp"].contains(mediaType),
               let raw = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(raw as CFData, nil),
+              CGImageSourceGetCount(source) == 1, // an animated PNG or WebP keeps its frames
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
@@ -76,11 +86,17 @@ enum MirrorOutboundImages {
             kCGImageSourceThumbnailMaxPixelSize: min(longest, maxDimension),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        if mediaType == "image/png", let png = encode(image, as: .png), png.count <= targetRawBytes {
+        let png = mediaType == "image/png" ? encode(image, as: .png) : nil
+        if let png, png.count <= targetRawBytes, png.count < raw.count {
             return Shrunk(base64: png.base64EncodedString(), mediaType: "image/png")
         }
-        guard let jpeg = encode(image, as: .jpeg, quality: 0.85), jpeg.count < raw.count else { return nil }
-        return Shrunk(base64: jpeg.base64EncodedString(), mediaType: "image/jpeg")
+        if let jpeg = encode(image, as: .jpeg, quality: 0.85), jpeg.count < min(raw.count, png?.count ?? .max) {
+            return Shrunk(base64: jpeg.base64EncodedString(), mediaType: "image/jpeg")
+        }
+        if let png, png.count < raw.count {
+            return Shrunk(base64: png.base64EncodedString(), mediaType: "image/png")
+        }
+        return nil
     }
 
     private static func encode(_ image: CGImage, as type: UTType, quality: Double? = nil) -> Data? {

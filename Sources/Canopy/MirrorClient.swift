@@ -156,7 +156,8 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
     func close() {
         guard !closed else { return }
         closed = true
-        connection.cancel()
+        // Behind any line still on `sendQueue`, so a send queued just before close() is not cut off.
+        sendQueue.async { [connection] in connection.cancel() }
         failPendingAssets()
     }
 
@@ -408,22 +409,26 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
             return
         }
         let kind = (payload["request"] as? [String: Any])?["type"] as? String ?? payload["type"] as? String ?? "-"
-        // One serial queue for every line keeps them in order while an image is shrunk off main.
         sendQueue.async { [connection, weak self] in
-            var line = MirrorOutboundImages.shrinking(line: data)
-            // The server drops the whole connection on a line over its limit (`NDJSONLineBuffer`),
-            // so a line that still does not fit is refused here and only this message is lost.
-            guard line.count <= NDJSONLineBuffer.maxLineBytes else {
-                let megabytes = line.count >> 20
-                logger.error("[mirror-attach] not sent: \(kind, privacy: .public) is \(line.count, privacy: .public) bytes, over \(NDJSONLineBuffer.maxLineBytes, privacy: .public)")
+            // The server drops the whole connection on a line over its limit, so only this message is lost.
+            let line: Data
+            switch MirrorOutboundImages.outboundLine(data) {
+            case .send(let bytes):
+                line = bytes
+                if bytes.count != data.count + 1 {
+                    logger.notice("[mirror-attach] \(kind, privacy: .public) shrunk from \(data.count, privacy: .public) to \(bytes.count - 1, privacy: .public) bytes")
+                }
+            case .tooBig(let bytes):
+                let megabytes = String(format: "%.1f", Double(bytes) / 1_048_576)
+                logger.error("[mirror-attach] not sent: \(kind, privacy: .public) is \(bytes, privacy: .public) bytes (\(data.count, privacy: .public) before shrinking), over \(NDJSONLineBuffer.maxLineBytes, privacy: .public)")
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.onUIFrame?(.errorBanner("Not sent: this message is \(megabytes) MB, more than the \(NDJSONLineBuffer.maxLineBytes >> 20) MB a session connection carries. Attach a smaller file, or pass its path instead."))
+                        guard let self, !self.closed else { return }
+                        self.onUIFrame?(.errorBanner("Not sent: this message is \(megabytes) MB, more than the \(NDJSONLineBuffer.maxLineBytes >> 20) MB a session connection carries. Attach a smaller file, or pass its path instead."))
                     }
                 }
                 return
             }
-            line.append(0x0A)
             connection.send(content: line, completion: .contentProcessed { error in
                 if let error {
                     logger.error("[mirror-attach] send failed: \(error.localizedDescription, privacy: .public)")
