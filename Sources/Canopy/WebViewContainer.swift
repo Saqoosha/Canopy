@@ -669,9 +669,9 @@ struct WebViewContainer: NSViewRepresentable {
 
     // MARK: - Load CC webview
 
-    /// Writes and loads the entry page when `shim` reports a look, including a
-    /// look that is already known. A later different report loads again: the
-    /// host assigned a different document.
+    /// Writes and loads the entry page when `shim` first reports a look, or now
+    /// when the look is already known. Loaded once per shim: `publishPanelLook`
+    /// does not reload a page that has booted.
     static func installEntryLoader(
         on shim: ShimProcess, webView: WKWebView, resumeSessionId: String?, entryFileName: String,
         includeKeychainAuth: Bool, initialPrompt: String? = nil

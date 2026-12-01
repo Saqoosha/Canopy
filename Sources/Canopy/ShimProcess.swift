@@ -553,7 +553,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// WKWebView sets it. Not cleared in `resetActivityState`: the host's
     /// decision outlives a turn, and a new host is a new `ShimProcess`.
     var loadEntryForLook: (@MainActor (WebViewLook) -> Void)?
-    private var panelLookWaiters: [@MainActor (WebViewLook) -> Void] = []
+    private var panelLookWaiters: [@MainActor (PanelLookOutcome) -> Void] = []
+    /// Set when the wait was cancelled: a waiter added later is answered at once
+    /// instead of waiting on a host that will never report.
+    private var panelLookCancellation: PanelLookOutcome?
     /// `reloadWindow` restarts the session. One report is enough; the dying
     /// host can still be alive for the moment `stop` takes.
     private var didRequestWindowReload = false
@@ -3680,41 +3683,62 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         }
     }
 
-    /// Runs `body` once the host's look is known. A look that is already known
-    /// runs it before this returns. A later different report does not call
-    /// waiters again: the page they were waiting to describe has been sent,
-    /// and `loadEntryForLook` reloads a process-local webview.
-    func whenPanelLookKnown(_ body: @escaping @MainActor (WebViewLook) -> Void) {
+    /// How a wait in `whenPanelLookKnown` ended.
+    enum PanelLookOutcome {
+        case known(WebViewLook)
+        /// The host stopped or died before it reported. `reattach`: the stop is
+        /// a restart, and the session is running again under a new shim.
+        case cancelled(reattach: Bool)
+    }
+
+    /// Runs `body` once the host's look is known, or once the wait is cancelled
+    /// because this host is going away. Either one that already happened runs
+    /// it before this returns. A later different report does not call waiters
+    /// again: the page they were waiting to describe has been sent.
+    func whenPanelLookKnown(_ body: @escaping @MainActor (PanelLookOutcome) -> Void) {
+        if let panelLookCancellation {
+            body(panelLookCancellation)
+            return
+        }
         if panelLookSettled, let panelLook {
-            body(panelLook)
+            body(.known(panelLook))
             return
         }
         panelLookWaiters.append(body)
     }
 
     /// Records the host's choice and, the first time, releases whoever is
-    /// waiting to write a page. A different choice after that reloads the
-    /// process-local page only.
+    /// waiting to write a page. A different choice after that is recorded for
+    /// pages written later and does not reload a page that has booted: the
+    /// webview reads `data-look` once, and a reload would send a second `init`
+    /// to the live host with the session id the loader captured.
     func publishPanelLook(_ look: WebViewLook) {
-        guard !isIntentionalStop else { return }
-        let changed = !panelLookSettled || panelLook != look
-        panelLook = look
+        guard !isIntentionalStop, panelLookCancellation == nil else { return }
         let first = !panelLookSettled
+        let changed = first || panelLook != look
+        panelLook = look
         panelLookSettled = true
         guard changed else { return }
         logger.notice("[look] host page is \(look.rawValue, privacy: .public)")
-        if first {
-            let waiters = panelLookWaiters
-            panelLookWaiters.removeAll()
-            for waiter in waiters { waiter(look) }
-        }
+        guard first else { return }
+        let waiters = panelLookWaiters
+        panelLookWaiters.removeAll()
+        for waiter in waiters { waiter(.known(look)) }
         loadEntryForLook?(look)
     }
 
-    /// Drops a pending page load. The host is stopping or already gone.
-    private func cancelPanelLookWaiters() {
-        panelLookWaiters.removeAll()
+    /// The host is stopping or already gone. Each waiter is told, so an attach
+    /// held for the look is answered instead of left to the client's deadline;
+    /// the connection is not attached to this shim yet, so `disconnectMirrors`
+    /// does not reach it.
+    private func cancelPanelLookWaiters(reattach: Bool) {
         loadEntryForLook = nil
+        guard panelLookCancellation == nil else { return }
+        let outcome = PanelLookOutcome.cancelled(reattach: reattach)
+        panelLookCancellation = outcome
+        let waiters = panelLookWaiters
+        panelLookWaiters.removeAll()
+        for waiter in waiters { waiter(outcome) }
     }
 
     /// `workbench.action.reloadWindow`. The extension computes `WindowLook`
@@ -3742,7 +3766,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // Before disconnect. A look that arrives as this process dies must not
         // complete an attach against a shim that is going away, or reload a
         // page `restartSession` is about to drop.
-        cancelPanelLookWaiters()
+        cancelPanelLookWaiters(reattach: mirrorsReattach)
         disconnectMirrors(reason: mirrorEndReason, reattach: mirrorsReattach)
         // Clear the destination here too, whatever the connections' detaches
         // did. A crash still leaves the file; the key is per process, so a
@@ -9267,9 +9291,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     // MARK: - Process Exit
 
     private func handleProcessExit(status: Int32, pid: pid_t, signaled: Bool = false) {
-        // The host that would have decided the look is gone. Drop the wait
-        // rather than attaching a page to it; the connection close is the signal.
-        cancelPanelLookWaiters()
+        // The host that would have decided the look is gone. Waiting attaches
+        // are refused rather than attached to it.
+        cancelPanelLookWaiters(reattach: false)
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
 

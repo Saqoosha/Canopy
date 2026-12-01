@@ -117,6 +117,9 @@ const { describeActivationError } = require("./activation-error.js");
 const { createEnv, isTelemetryEnabledFromConfiguration } = require("./env.js");
 const { assembleVscodeModule } = require("./stubs.js");
 
+// How long `ready` waits for an async `resolveWebviewView` to settle.
+const PROVIDER_RESOLVE_WAIT_MS = 5000;
+
 // ---------------------------------------------------------------------------
 // Arg parsing
 // ---------------------------------------------------------------------------
@@ -301,8 +304,19 @@ async function main() {
     process.chdir(savedCwd);
   }
 
-  // Activate the first webview provider
-  window._activateFirstProvider();
+  // Activate the first webview provider. The host reads `webview_look` before
+  // `ready` and settles the look as classic on `ready` (`ShimProcess`), so a
+  // provider that assigns html after an await is given time to do it first.
+  // Bounded: a provider promise that never settles must not hold `ready`.
+  const resolving = window._activateFirstProvider();
+  if (resolving && typeof resolving.then === "function") {
+    await Promise.race([
+      Promise.resolve(resolving).catch((err) => {
+        process.stderr.write(`[vscode-shim] resolveWebviewView failed: ${err && err.stack}\n`);
+      }),
+      new Promise((resolve) => setTimeout(resolve, PROVIDER_RESOLVE_WAIT_MS).unref()),
+    ]);
+  }
 
   // Signal readiness
   writeStdout({ type: "ready" });

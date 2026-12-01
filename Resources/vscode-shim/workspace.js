@@ -227,11 +227,49 @@ function loadJson(filePath) {
   }
 }
 
+/**
+ * `loadJson` for a read-modify-write: `{}` when the file does not exist, and a
+ * throw when it exists but does not parse. Starting from `{}` there would save
+ * only the one key being written over every other setting in the file.
+ */
+function loadJsonForUpdate(filePath) {
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf-8");
+  } catch (err) {
+    if (err && err.code === "ENOENT") return {};
+    throw err;
+  }
+  return JSON.parse(text);
+}
+
+/**
+ * Writes through a temp file and a rename, so a reader in another process (the
+ * GUI reads and writes Canopy's settings file too) never sees half a file.
+ */
 function saveJson(filePath, data) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
 }
+
+// The one key a Global `update` writes to Canopy's settings file. Claude Code's
+// new-look host reads it only as `globalValue` (`$_`), the offer writes it with
+// `update("newLook", true, Global)`, and the setting's description says a
+// workspace value does not change it. Every other Global write (focusView,
+// hideOnboarding, preferredLocation in 2.1.332) stays on the workspace file:
+// redirecting them would make per-project values machine-wide, written by
+// daemon-hosted shims into the file the GUI owns.
+const GLOBAL_SETTINGS_KEYS = new Set(["claudeCode.newLook"]);
 
 // VSCode built-in defaults that aren't in any extension's package.json.
 // The CC extension reads these to build ripgrep exclude globs for @-mention file listing.
@@ -328,23 +366,24 @@ function createConfiguration(settingsPath, extensionPackageJson, canopySettingsP
 
       update(key, value, target) {
         const fullKey = section ? `${section}.${key}` : key;
-        // Global is the user settings file. `inspect` reports that layer as
-        // `globalValue`, which is the only layer Claude Code's new-look host
-        // reads (`$_`). The offer calls `update("newLook", true, Global)`, and
-        // the setting's own description says a workspace value does not change
-        // it. Workspace and WorkspaceFolder stay on the workspace file, which
-        // is what every previous caller wrote.
         const file =
-          target === ConfigurationTarget.Global && canopySettingsPath
+          target === ConfigurationTarget.Global && canopySettingsPath && GLOBAL_SETTINGS_KEYS.has(fullKey)
             ? canopySettingsPath
             : settingsPath;
-        const current = loadJson(file);
-        if (value === undefined) {
-          delete current[fullKey];
-        } else {
-          current[fullKey] = value;
+        try {
+          const current = loadJsonForUpdate(file);
+          if (value === undefined) {
+            delete current[fullKey];
+          } else {
+            current[fullKey] = value;
+          }
+          saveJson(file, current);
+        } catch (err) {
+          // Logged and skipped, not rejected: the shim has no unhandledRejection
+          // handler, and an extension that does not await `update` would take
+          // the whole process down with the rejection.
+          process.stderr.write(`[vscode-shim] settings update of ${fullKey} failed: ${err.message}\n`);
         }
-        saveJson(file, current);
         return Promise.resolve();
       },
 

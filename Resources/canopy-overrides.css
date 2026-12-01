@@ -16,9 +16,11 @@
   --vscode-font-size: 14px;
 }
 
-/* Classic panel only. These live on body, not :root: a :root custom property
-   outranks the new look's `html` tokens and flattens its palette. */
-body:not([data-look="new"]) {
+/* Classic panel only. On the root element, so the html background (overscroll,
+   a short transcript) and the root scroller get Canopy's white too. Not under
+   the new look: these !important values would outrank its `html` tokens and
+   flatten its palette. */
+:root:not(:has(> body[data-look="new"])) {
   /* Override theme-light.css to match Claude Desktop white backgrounds */
   --vscode-sideBar-background: #ffffff !important;
   --vscode-editor-background: #ffffff !important;
@@ -27,7 +29,12 @@ body:not([data-look="new"]) {
   --vscode-editor-foreground: #141413 !important;
   --vscode-foreground: #141413 !important;
   --vscode-descriptionForeground: rgba(20, 20, 19, 0.65) !important;
-  /* Not defined in the classic extension CSS — must be provided by the host */
+}
+
+/* Read by the webview but not defined in the classic extension CSS, so the
+   host provides them, for both looks. Zero specificity: a stylesheet that
+   defines one of them wins. */
+:where(:root) {
   --app-code-background: #f5f5f0;
   --app-link-color: var(--vscode-textLink-foreground);
   --app-link-foreground: var(--vscode-textLink-foreground);

@@ -693,7 +693,10 @@ final class MirrorConnection: MirrorSink {
             // opening under the client's id could start a duplicate or miss a replaced placeholder.
             if named != nil { request = .resume }
             // Queued on the connection before the start can hold this thread, so the client waits longer.
-            if dict["pending"] as? Bool == true { sendJSONObject(["type": MirrorOpenRequest.pendingType]) }
+            if dict["pending"] as? Bool == true {
+                sendJSONObject(["type": MirrorOpenRequest.pendingType])
+                sentAttachPending = true
+            }
             switch startRequestedSession(request, sessionId: named?.resumeId ?? sessionId,
                                          localCwd: trustsPeer ? dict["cwd"] as? String : nil) {
             case .success(let shim):
@@ -758,10 +761,24 @@ final class MirrorConnection: MirrorSink {
                               resumeFrames: frames, cursor: cursor,
                               wantsStatus: wantsStatus, wantsUsage: wantsUsage)
         }
-        if shim.panelLookSettled {
-            deliverAttach()
-        } else {
-            shim.whenPanelLookKnown { _ in deliverAttach() }
+        if !shim.panelLookSettled, isMacClient, !sentAttachPending {
+            // Activation can outlast the client's 15 s connect deadline, and a
+            // re-attach to a restarted shim takes no `open` path that would have
+            // sent this. A Mac client takes the frame whether or not it asked.
+            sendJSONObject(["type": MirrorOpenRequest.pendingType])
+        }
+        shim.whenPanelLookKnown { [weak self] outcome in
+            guard let self, !self.cleanedUp else { return }
+            switch outcome {
+            case .known:
+                deliverAttach()
+            case .cancelled(let reattach):
+                if reattach, self.reattachesAfterRestart {
+                    self.endForSessionRestart()
+                } else {
+                    self.failAttach("the session stopped before it finished starting")
+                }
+            }
         }
     }
 
@@ -973,6 +990,8 @@ final class MirrorConnection: MirrorSink {
 
     /// A folder's `list_recents` is being read; the connection takes no other line meanwhile.
     private var answeringRecents = false
+    /// `MirrorOpenRequest.pendingType` has gone out on this connection.
+    private var sentAttachPending = false
 
     private func cleanup() {
         guard !cleanedUp else { return }

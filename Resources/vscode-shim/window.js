@@ -408,7 +408,8 @@ function createWindow() {
       const view = createWebviewObject(undefined, { reportLook: true });
       activeView = view;
       const context = {};
-      first.resolveWebviewView(view, context, CancellationTokenNone);
+      // Returned so the caller can wait for an async provider before `ready`.
+      return first.resolveWebviewView(view, context, CancellationTokenNone);
     },
 
     _handleWebviewMessage(message) {

@@ -380,8 +380,7 @@ final class CanopySettings {
     }
 
     private func save() {
-        guard !isLoading, Self.persistsChanges else { return }
-        var dict = loadCurrentDict()
+        guard !isLoading, Self.persistsChanges, var dict = loadCurrentDict() else { return }
         dict["claudeCode.allowDangerouslySkipPermissions"] = allowDangerouslySkipPermissions
         dict["claudeCode.useCtrlEnterToSend"] = useCtrlEnterToSend
         dict["claudeCode.respectGitIgnore"] = respectGitIgnore
@@ -418,8 +417,7 @@ final class CanopySettings {
     /// wrappers) by only clearing values that point at our bundled script.
     func clearStaleSSHWrapper() {
         // The daemon never writes this file; leave the scrub to the GUI.
-        guard Self.persistsChanges else { return }
-        var dict = loadCurrentDict()
+        guard Self.persistsChanges, var dict = loadCurrentDict() else { return }
         guard let current = dict["claudeCode.claudeProcessWrapper"] as? String,
               (current as NSString).lastPathComponent == "ssh-claude-wrapper.sh"
         else { return }
@@ -428,10 +426,16 @@ final class CanopySettings {
         logger.info("Cleared stale SSH wrapper from settings: \(current, privacy: .public)")
     }
 
-    private func loadCurrentDict() -> [String: Any] {
-        guard let data = try? Data(contentsOf: filePath),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [:] }
+    /// The file as it is now, for a read-modify-write. `[:]` when there is no
+    /// file; nil when one exists but does not parse, so a save does not replace
+    /// every setting in it with only the keys this process knows. The vscode
+    /// shim writes keys here too (`workspace.js` `update`).
+    private func loadCurrentDict() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: filePath) else { return [:] }
+        guard let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            logger.error("Settings file does not parse; not saving over it")
+            return nil
+        }
         return dict
     }
 
@@ -441,7 +445,8 @@ final class CanopySettings {
             let dir = filePath.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let data = try JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: filePath)
+            // Atomic: the vscode shim reads this file while the GUI writes it.
+            try data.write(to: filePath, options: .atomic)
         } catch {
             logger.error("Failed to save settings: \(error.localizedDescription, privacy: .public)")
         }

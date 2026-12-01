@@ -139,6 +139,33 @@ enum SidebarLogicProbe {
                    newPage.contains("<link href=\"webview/newLook.css\"")
                        && newPage.contains("<body class=\"vscode-light\" data-look=\"new\">")
                        && !newPage.contains("<link href=\"webview/index.css\""))
+            // On shims that were never started; publishPanelLook and stop() are the call sites.
+            do {
+                final class Log { var items: [String] = [] }
+                func describe(_ outcome: ShimProcess.PanelLookOutcome) -> String {
+                    switch outcome {
+                    case .known(let look): look.rawValue
+                    case .cancelled(let reattach): "cancelled(\(reattach))"
+                    }
+                }
+                let lookShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let heard = Log(), loads = Log()
+                lookShim.loadEntryForLook = { loads.items.append($0.rawValue) }
+                lookShim.whenPanelLookKnown { heard.items.append(describe($0)) }
+                lookShim.publishPanelLook(.classic)
+                lookShim.publishPanelLook(.new)
+                record("look: the first report releases waiters and loads the page once; a later one is kept without a reload",
+                       heard.items == ["classic"] && loads.items == ["classic"] && lookShim.panelLook == .new)
+
+                let stoppingShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let outcomes = Log()
+                stoppingShim.whenPanelLookKnown { outcomes.items.append(describe($0)) }
+                stoppingShim.stop(mirrorsReattach: true)
+                stoppingShim.whenPanelLookKnown { outcomes.items.append(describe($0)) }
+                stoppingShim.publishPanelLook(.new)
+                record("look: a stop answers waiting attaches, and one that arrives after it, instead of leaving them",
+                       outcomes.items == ["cancelled(true)", "cancelled(true)"] && stoppingShim.panelLook == nil)
+            }
             record("tabs: the host folder is read from the page's host state",
                    ConversationTabRouting.hostCwd(initFrame) == "/x"
                        && ConversationTabRouting.hostCwd(updateFrame) == nil

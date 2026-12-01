@@ -1143,6 +1143,35 @@ describe("workspace", () => {
     assert.equal(ws2.getConfiguration("claudeCode").get("newLook"), true);
   });
 
+  // 2.1.332 writes focusView, hideOnboarding and preferredLocation with Global.
+  // Only newLook moves to Canopy's file; the rest stay per project.
+  it("update(Global) of any key but newLook still writes the workspace file", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, JSON.stringify({ "canopy.mirrorPort": 1 }));
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    ws2.getConfiguration("claudeCode").update("focusView", true, ConfigurationTarget.Global);
+
+    const workspace = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const canopy = JSON.parse(fs.readFileSync(canopySettingsPath, "utf8"));
+    assert.equal(workspace["claudeCode.focusView"], true);
+    assert.deepEqual(canopy, { "canopy.mirrorPort": 1 });
+  });
+
+  // Starting from {} would save one key over every setting in the file.
+  it("update leaves a settings file that does not parse as it is", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, '{"canopy.mirrorPort": 1,');
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    const pending = ws2.getConfiguration("claudeCode").update("newLook", true, ConfigurationTarget.Global);
+
+    assert.equal(typeof pending?.then, "function");
+    assert.equal(fs.readFileSync(canopySettingsPath, "utf8"), '{"canopy.mirrorPort": 1,');
+  });
+
   it("update(Global) falls back to the workspace file when there is no Canopy settings path", () => {
     const config = ws.getConfiguration("myExt");
     config.update("fontSize", 18, ConfigurationTarget.Global);
