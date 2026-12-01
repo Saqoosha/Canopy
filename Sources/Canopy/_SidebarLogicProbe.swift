@@ -127,6 +127,61 @@ enum SidebarLogicProbe {
                    page.contains("data-initial-prompt=\"a&quot;b\"")
                        && !WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false) { $0 }
                            .contains("data-initial-prompt"))
+            // The inlined overrides also mention these names. Match the tags the page is built from.
+            let classicPage = WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false) { $0 }
+            let newPage = WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false, look: .new) { $0 }
+            record("look: a classic page links index.css and sets no data-look",
+                   classicPage.contains("<link href=\"webview/index.css\"")
+                       && classicPage.contains("<body class=\"vscode-light\">")
+                       && !classicPage.contains("<link href=\"webview/newLook.css\"")
+                       && !classicPage.contains("<body class=\"vscode-light\" data-look=\"new\">"))
+            record("look: a new page links newLook.css and sets data-look",
+                   newPage.contains("<link href=\"webview/newLook.css\"")
+                       && newPage.contains("<body class=\"vscode-light\" data-look=\"new\">")
+                       && !newPage.contains("<link href=\"webview/index.css\""))
+            // On shims that were never started; publishPanelLook and stop() are the call sites.
+            do {
+                final class Log { var items: [String] = [] }
+                func describe(_ outcome: ShimProcess.PanelLookOutcome) -> String {
+                    switch outcome {
+                    case .known(let look): look.rawValue
+                    case .cancelled(let reattach, let endReason): "cancelled(\(reattach), \(endReason ?? "nil"))"
+                    }
+                }
+                let lookShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let heard = Log(), loads = Log()
+                lookShim.loadEntryForLook = { loads.items.append($0.rawValue) }
+                lookShim.whenPanelLookKnown { heard.items.append(describe($0)) }
+                lookShim.publishPanelLook(.classic)
+                lookShim.publishPanelLook(.new)
+                record("look: the first report releases waiters and loads the page once; a later one is kept without a reload",
+                       heard.items == ["classic"] && loads.items == ["classic"] && lookShim.panelLook == .new)
+                let late = Log()
+                lookShim.whenPanelLookKnown { late.items.append(describe($0)) }
+                record("look: an attach to a shim whose look is known is answered at once with the latest look",
+                       late.items == ["new"])
+
+                let stoppingShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let outcomes = Log()
+                stoppingShim.whenPanelLookKnown { outcomes.items.append(describe($0)) }
+                stoppingShim.stop(mirrorsReattach: true)
+                stoppingShim.whenPanelLookKnown { outcomes.items.append(describe($0)) }
+                stoppingShim.publishPanelLook(.new)
+                record("look: a stop answers waiting attaches, and one that arrives after it, instead of leaving them",
+                       outcomes.items == ["cancelled(true, nil)", "cancelled(true, nil)"] && stoppingShim.panelLook == nil)
+
+                let endingShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let ended = Log()
+                endingShim.whenPanelLookKnown { ended.items.append(describe($0)) }
+                endingShim.stop(mirrorEndReason: "closed on the Mac")
+                record("look: a stop that ends the session gives waiting attaches its reason, not a restart",
+                       ended.items == ["cancelled(false, closed on the Mac)"])
+                record("mirror drop: a restart announced while the pane is still spawning reattaches",
+                       mirrorPaneDrop(spawning: true, expectsSessionRestart: true) == .sessionRestarted
+                           && mirrorPaneDrop(spawning: true, expectsSessionRestart: false) == .failedOpen
+                           && mirrorPaneDrop(spawning: false, expectsSessionRestart: true) == .sessionRestarted
+                           && mirrorPaneDrop(spawning: false, expectsSessionRestart: false) == .disconnected)
+            }
             record("tabs: the host folder is read from the page's host state",
                    ConversationTabRouting.hostCwd(initFrame) == "/x"
                        && ConversationTabRouting.hostCwd(updateFrame) == nil

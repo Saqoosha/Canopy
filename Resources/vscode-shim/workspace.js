@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
-const { Uri, Disposable, EventEmitter, RelativePattern } = require("./types.js");
+const { Uri, Disposable, EventEmitter, RelativePattern, ConfigurationTarget } = require("./types.js");
 
 // ---------------------------------------------------------------------------
 // Glob matching (simple implementation)
@@ -227,11 +227,45 @@ function loadJson(filePath) {
   }
 }
 
+/**
+ * `loadJson` for a read-modify-write: `{}` when the file does not exist, and a
+ * throw when it exists but does not parse. Starting from `{}` there would save
+ * only the one key being written over every other setting in the file.
+ */
+function loadJsonForUpdate(filePath) {
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf-8");
+  } catch (err) {
+    if (err && err.code === "ENOENT") return {};
+    throw err;
+  }
+  return JSON.parse(text);
+}
+
+/**
+ * Writes through a temp file and a rename, so a reader in another process (the
+ * GUI reads and writes Canopy's settings file too) never sees half a file.
+ */
 function saveJson(filePath, data) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
 }
+
+// The one key a Global `update` writes to Canopy's settings file: the new-look
+// host reads it as `globalValue`. Every other Global write stays on the
+// workspace file, so per-project values do not become machine-wide.
+const GLOBAL_SETTINGS_KEYS = new Set(["claudeCode.newLook"]);
 
 // VSCode built-in defaults that aren't in any extension's package.json.
 // The CC extension reads these to build ripgrep exclude globs for @-mention file listing.
@@ -326,15 +360,25 @@ function createConfiguration(settingsPath, extensionPackageJson, canopySettingsP
         );
       },
 
-      update(key, value, _target) {
+      update(key, value, target) {
         const fullKey = section ? `${section}.${key}` : key;
-        const current = loadJson(settingsPath);
-        if (value === undefined) {
-          delete current[fullKey];
-        } else {
-          current[fullKey] = value;
+        const file =
+          target === ConfigurationTarget.Global && canopySettingsPath && GLOBAL_SETTINGS_KEYS.has(fullKey)
+            ? canopySettingsPath
+            : settingsPath;
+        try {
+          const current = loadJsonForUpdate(file);
+          if (value === undefined) {
+            delete current[fullKey];
+          } else {
+            current[fullKey] = value;
+          }
+          saveJson(file, current);
+        } catch (err) {
+          // Logged, not rejected: the extension does not await some updates.
+          process.stderr.write(`[vscode-shim] settings update of ${fullKey} failed: ${err.message}\n`);
         }
-        saveJson(settingsPath, current);
+        return Promise.resolve();
       },
 
       inspect(key) {

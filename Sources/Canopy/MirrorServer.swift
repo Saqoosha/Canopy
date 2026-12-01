@@ -693,7 +693,10 @@ final class MirrorConnection: MirrorSink {
             // opening under the client's id could start a duplicate or miss a replaced placeholder.
             if named != nil { request = .resume }
             // Queued on the connection before the start can hold this thread, so the client waits longer.
-            if dict["pending"] as? Bool == true { sendJSONObject(["type": MirrorOpenRequest.pendingType]) }
+            if dict["pending"] as? Bool == true {
+                sendJSONObject(["type": MirrorOpenRequest.pendingType])
+                sentAttachPending = true
+            }
             switch startRequestedSession(request, sessionId: named?.resumeId ?? sessionId,
                                          localCwd: trustsPeer ? dict["cwd"] as? String : nil) {
             case .success(let shim):
@@ -745,15 +748,59 @@ final class MirrorConnection: MirrorSink {
         }
         // Only for a client that says it will use the answer; an older phone asks for the transcript itself.
         let prefetchId = (resumeFrames == nil && dict["prefetch"] as? Bool == true) ? "canopy-prefetch-\(UUID().uuidString)" : ""
+        // Held until the host has assigned `webview.html` (or reached `ready`
+        // without doing so). The phone renders `html` as sent, and a Mac pane
+        // reads `look` and writes the same page; either one sent before the
+        // host decides is the old stylesheet under a new-look host.
+        let frames = resumeFrames
+        let wantsStatus = dict["status"] as? Bool == true
+        let wantsUsage = dict["usage"] as? Bool == true
+        let deliverAttach = { [weak self] (look: WebViewLook) in
+            guard let self, !self.cleanedUp else { return }
+            self.sendAttachOk(shim: shim, look: look, sessionId: resolvedId, prefetchId: prefetchId,
+                              resumeFrames: frames, cursor: cursor,
+                              wantsStatus: wantsStatus, wantsUsage: wantsUsage)
+        }
+        if !shim.panelLookSettled, isMacClient, !sentAttachPending {
+            // Activation can outlast the client's 15 s connect deadline, and a
+            // re-attach to a restarted shim takes no `open` path that would have
+            // sent this. A Mac client takes the frame whether or not it asked.
+            sendJSONObject(["type": MirrorOpenRequest.pendingType])
+        }
+        shim.whenPanelLookKnown { [weak self] outcome in
+            guard let self, !self.cleanedUp else { return }
+            switch outcome {
+            case .known(let look):
+                deliverAttach(look)
+            case .cancelled(let reattach, let endReason):
+                logger.notice("[mirror-server] \(resolvedId, privacy: .public) stopped before its look was known (reattach=\(reattach), reason=\(endReason ?? "none", privacy: .public))")
+                if reattach, self.reattachesAfterRestart {
+                    self.endForSessionRestart()
+                } else if let endReason {
+                    self.endFromServer(reason: endReason)
+                } else {
+                    self.failAttach("the session stopped before it finished starting")
+                }
+            }
+        }
+    }
+
+    /// `attach_ok` and everything that has to follow it in the same turn.
+    /// `look` is the host's decision; `html` is the page written with it.
+    private func sendAttachOk(shim: ShimProcess, look: WebViewLook, sessionId: String, prefetchId: String,
+                              resumeFrames: [MirrorFrameRing.Frame]?, cursor: MirrorResumeCursor?,
+                              wantsStatus: Bool, wantsUsage: Bool) {
         // Sent before `attachMirror`, so it is the first line the client sees after attaching.
         sendJSONObject([
             "type": "attach_ok",
-            "sessionId": resolvedId,
+            "sessionId": sessionId,
             // The id the roster publishes this session under. A new session's
             // `sessionId` above is a placeholder the CLI's id replaces, and
             // this is what lets the client follow it.
             "hostSessionId": shim.boundSession?.id.uuidString ?? "",
-            "html": WebViewContainer.entryHTML(resumeSessionId: resolvedId, includeKeychainAuth: shim.claudeAccount == nil) {
+            "look": look.rawValue,
+            "html": WebViewContainer.entryHTML(resumeSessionId: sessionId, includeKeychainAuth: shim.claudeAccount == nil,
+                                               look: look) {
                 "\(Self.assetScheme)://ext/\($0)"
             },
             "userScripts": WebViewContainer.sessionUserScripts.map { ["source": $0.source, "atDocumentStart": $0.atDocumentStart] },
@@ -777,15 +824,15 @@ final class MirrorConnection: MirrorSink {
         }
         if !prefetchId.isEmpty {
             // Starts the extension reading the transcript while the phone is still loading the page.
-            shim.receiveFromMirror(Self.prefetchRequest(sessionId: resolvedId, requestId: prefetchId), from: self)
+            shim.receiveFromMirror(Self.prefetchRequest(sessionId: sessionId, requestId: prefetchId), from: self)
         }
         // Opt-in: a client that does not know the frame would post it into its page as a webview message.
-        if dict["status"] as? Bool == true, let data = shim.statusBarData {
+        if wantsStatus, let data = shim.statusBarData {
             let publisher = MirrorStatusPublisher(data: data) { [weak self] payload in self?.sendJSONObject(payload) }
             statusPublisher = publisher
             publisher.start()
         }
-        if isMacClient, dict["usage"] as? Bool == true {
+        if isMacClient, wantsUsage {
             let publisher = MirrorUsagePublisher(shim: shim) { [weak self] payload in self?.sendJSONObject(payload) }
             usagePublisher = publisher
             publisher.start()
@@ -945,6 +992,8 @@ final class MirrorConnection: MirrorSink {
 
     /// A folder's `list_recents` is being read; the connection takes no other line meanwhile.
     private var answeringRecents = false
+    /// `MirrorOpenRequest.pendingType` has gone out on this connection.
+    private var sentAttachPending = false
 
     private func cleanup() {
         guard !cleanedUp else { return }

@@ -1,6 +1,7 @@
 "use strict";
 
 const { Disposable } = require("./types.js");
+const { writeStdout } = require("./protocol.js");
 
 // ---------------------------------------------------------------------------
 // Commands — registerCommand / executeCommand / setContext
@@ -17,6 +18,14 @@ function createCommands() {
   async function executeCommand(id, ...args) {
     if (id === "setContext") {
       contextValues.set(args[0], args[1]);
+      return;
+    }
+    // The new-look offer saves `claudeCode.newLook` and then asks VS Code to
+    // reload the window; a panel that failed to load asks for the same command.
+    // The host restarts the session, which is what re-runs WindowLook. A
+    // registered handler would not: nothing in the shim reloads the extension.
+    if (id === "workbench.action.reloadWindow") {
+      writeStdout({ type: "reload_window" });
       return;
     }
     const handler = handlers.get(id);

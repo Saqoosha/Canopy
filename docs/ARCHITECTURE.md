@@ -226,7 +226,7 @@ The HTML assembled in `WebViewContainer.loadCCWebview` loads stylesheets in this
 
 ```
 1. theme-light.css          (inline <style>)    — 456 --vscode-* CSS variables
-2. CC extension index.css   (linked <link>)     — extension's own styles
+2. CC extension stylesheet  (linked <link>)     — index.css, or newLook.css for the new look
 3. canopy-overrides.css     (inline <style>)    — custom overrides & WKWebView fixes
 4. prism-canopy.css         (inline <style>)    — syntax highlighting theme
 ```
@@ -244,9 +244,9 @@ Bundled CSS files (canopy-overrides, prism-canopy) are read from `Bundle.main` a
 4. Convert JSON color definitions to CSS custom properties
 5. Save as `Sources/Canopy/theme-light.css`
 
-### Layer 2: CC Extension Styles (`index.css`)
+### Layer 2: CC Extension Styles (`index.css` / `newLook.css`)
 
-The extension's own stylesheet, linked from its install directory (`<extension folder>/webview/index.css`). Loaded unmodified via `<link>` tag — no Canopy changes.
+The extension's own stylesheet, linked from its install directory (`<extension folder>/webview/index.css`, or `webview/newLook.css` when the host picked the new look). Loaded unmodified via `<link>` tag — no Canopy changes.
 
 ### Layer 3: Custom Overrides (`canopy-overrides.css`)
 

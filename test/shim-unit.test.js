@@ -770,6 +770,17 @@ describe("commands", () => {
     const result = await cmds.executeCommand("nonexistent.command", 1, 2, 3);
     assert.equal(result, undefined);
   });
+
+  it("reloadWindow asks the host to restart and does not run a registered handler", async () => {
+    const cmds = createCommands();
+    const written = [];
+    _setWriter((data) => { written.push(data); });
+    let ran = false;
+    cmds.registerCommand("workbench.action.reloadWindow", () => { ran = true; });
+    await cmds.executeCommand("workbench.action.reloadWindow");
+    assert.equal(ran, false);
+    assert.deepEqual(written.map((line) => JSON.parse(line)), [{ type: "reload_window" }]);
+  });
 });
 
 // ===========================================================================
@@ -1091,6 +1102,112 @@ describe("workspace", () => {
     assert.equal(info.globalValue, 20); // falls through to user settings
     assert.equal(info.workspaceValue, undefined); // no canopy key → user stays in globalValue
   });
+
+  // Claude Code's new-look offer calls update("newLook", true, Global) and then
+  // reads inspect().globalValue. A workspace write would not be that layer in
+  // VS Code, and it would land in the project's .vscode/settings.json.
+  it("update(Global) writes Canopy settings and inspect reports the boolean", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    fs.writeFileSync(settingsPath, JSON.stringify({ "claudeCode.other": true }));
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, JSON.stringify({ "claudeCode.respectGitIgnore": false }));
+
+    const ws2 = createWorkspace({
+      cwd: tmpDir,
+      settingsPath,
+      canopySettingsPath,
+      extensionPackageJson: {
+        contributes: {
+          configuration: {
+            properties: { "claudeCode.newLook": { default: "auto" } },
+          },
+        },
+      },
+    });
+
+    const config = ws2.getConfiguration("claudeCode");
+    const pending = config.update("newLook", true, ConfigurationTarget.Global);
+    assert.equal(typeof pending?.then, "function");
+
+    const workspace = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const canopy = JSON.parse(fs.readFileSync(canopySettingsPath, "utf8"));
+    assert.equal(workspace["claudeCode.newLook"], undefined);
+    assert.equal(workspace["claudeCode.other"], true);
+    assert.equal(canopy["claudeCode.newLook"], true);
+    assert.equal(canopy["claudeCode.respectGitIgnore"], false);
+
+    const info = ws2.getConfiguration("claudeCode").inspect("newLook");
+    assert.equal(info.globalValue, true);
+    assert.equal(typeof info.globalValue, "boolean");
+    assert.equal(info.defaultValue, "auto");
+    assert.equal(ws2.getConfiguration("claudeCode").get("newLook"), true);
+  });
+
+  // 2.1.332 writes focusView, hideOnboarding and preferredLocation with Global.
+  // Only newLook moves to Canopy's file; the rest stay per project.
+  it("update(Global) of any key but newLook still writes the workspace file", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, JSON.stringify({ "canopy.mirrorPort": 1 }));
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    ws2.getConfiguration("claudeCode").update("focusView", true, ConfigurationTarget.Global);
+
+    const workspace = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const canopy = JSON.parse(fs.readFileSync(canopySettingsPath, "utf8"));
+    assert.equal(workspace["claudeCode.focusView"], true);
+    assert.deepEqual(canopy, { "canopy.mirrorPort": 1 });
+  });
+
+  it("update(Workspace) of newLook still writes the workspace file", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, JSON.stringify({ "canopy.mirrorPort": 1 }));
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    ws2.getConfiguration("claudeCode").update("newLook", true, ConfigurationTarget.Workspace);
+
+    assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8"))["claudeCode.newLook"], true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(canopySettingsPath, "utf8")), { "canopy.mirrorPort": 1 });
+  });
+
+  // Starting from {} would save one key over every setting in the file.
+  it("update leaves a settings file that does not parse as it is", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, '{"canopy.mirrorPort": 1,');
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    const pending = ws2.getConfiguration("claudeCode").update("newLook", true, ConfigurationTarget.Global);
+
+    assert.equal(typeof pending?.then, "function");
+    assert.equal(fs.readFileSync(canopySettingsPath, "utf8"), '{"canopy.mirrorPort": 1,');
+  });
+
+  it("update(Global) falls back to the workspace file when there is no Canopy settings path", () => {
+    const config = ws.getConfiguration("myExt");
+    config.update("fontSize", 18, ConfigurationTarget.Global);
+    assert.equal(ws.getConfiguration("myExt").get("fontSize"), 18);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, "settings.json"), "utf8"));
+    assert.equal(onDisk["myExt.fontSize"], 18);
+  });
+
+  it("update(Workspace) still writes the workspace file when Canopy settings exist", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, "{}");
+    const ws2 = createWorkspace({
+      cwd: tmpDir,
+      settingsPath,
+      canopySettingsPath,
+      extensionPackageJson: {},
+    });
+    ws2.getConfiguration("myExt").update("fontSize", 9, ConfigurationTarget.Workspace);
+    const workspace = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const canopy = JSON.parse(fs.readFileSync(canopySettingsPath, "utf8"));
+    assert.equal(workspace["myExt.fontSize"], 9);
+    assert.equal(canopy["myExt.fontSize"], undefined);
+  });
 });
 
 // ===========================================================================
@@ -1098,6 +1215,7 @@ describe("workspace", () => {
 // ===========================================================================
 const {
   createWindow,
+  webviewLookFromHtml,
   OUTPUT_CHANNEL_MAX_LINES,
   OUTPUT_CHANNEL_MAX_BYTES,
   OUTPUT_CHANNEL_TRUNCATION_NOTE,
@@ -1170,6 +1288,75 @@ describe("window webview bridge", () => {
     assert.equal(received.length, 2);
     assert.deepEqual(received[0], { action: "click" });
     assert.deepEqual(received[1], { action: "type" });
+  });
+
+  // The shape of Claude Code 2.1.333's getHtmlForWebview. The comment mentions
+  // index.css in BOTH documents; only the link and the body tag decide.
+  const classicHtml = `<!DOCTYPE html>
+      <head>
+        <link href="vscode-webview://ext/webview/index.css" rel="stylesheet">
+      </head>
+      <body>
+        <!-- Body is a flex container (webview/index.css) -->
+        <script>const quoted = '<body data-look="new">';</script>
+      </body>`;
+  const newHtml = `<!DOCTYPE html>
+      <head>
+        <link href="vscode-webview://ext/webview/newLook.css" rel="stylesheet">
+      </head>
+      <body data-look="new">
+        <!-- Body is a flex container (webview/index.css) -->
+      </body>`;
+
+  it("webviewLookFromHtml reads the host document, not a comment or a quoted tag", () => {
+    assert.equal(webviewLookFromHtml(classicHtml), "classic");
+    assert.equal(webviewLookFromHtml(newHtml), "new");
+    assert.equal(webviewLookFromHtml(`<body><link href="webview/newLook.css?v=1" rel="stylesheet"></body>`), "new");
+    assert.equal(webviewLookFromHtml(`<body data-look='new'></body>`), "new");
+    assert.equal(webviewLookFromHtml(`<body><link href="webview/notnewLook.css" rel="stylesheet"></body>`), "classic");
+    assert.equal(webviewLookFromHtml(""), "classic");
+  });
+
+  it("the sidebar webview reports the host's look once", () => {
+    win.registerWebviewViewProvider("claude.sidebar", {
+      resolveWebviewView(view) {
+        view.webview.html = newHtml;
+        view.webview.html = newHtml;
+      },
+    });
+    win._activateFirstProvider();
+    const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
+    assert.deepEqual(looks, [{ type: "webview_look", look: "new" }]);
+  });
+
+  it("a secondary panel's html does not report a look", () => {
+    const panel = win.createWebviewPanel("plan");
+    panel.webview.html = newHtml;
+    win.registerWebviewViewProvider("claude.sidebar", {
+      resolveWebviewView(view) {
+        view.webview.html = classicHtml;
+      },
+    });
+    win._activateFirstProvider();
+    const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
+    assert.deepEqual(looks, [{ type: "webview_look", look: "classic" }]);
+  });
+
+  it("changing the sidebar document reports the new look", () => {
+    let webview;
+    win.registerWebviewViewProvider("claude.sidebar", {
+      resolveWebviewView(view) {
+        webview = view.webview;
+        view.webview.html = classicHtml;
+      },
+    });
+    win._activateFirstProvider();
+    webview.html = newHtml;
+    const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
+    assert.deepEqual(looks, [
+      { type: "webview_look", look: "classic" },
+      { type: "webview_look", look: "new" },
+    ]);
   });
 
   it("webview.asWebviewUri returns uri unchanged", () => {

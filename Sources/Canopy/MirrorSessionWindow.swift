@@ -42,11 +42,14 @@ final class MirrorSessionWindow: NSObject, NSWindowDelegate {
 
         shim.attachMirror(webView)
 
+        // A window opened before the host reports stays classic. This must not
+        // replace `loadEntryForLook`: that closure belongs to the pane.
         WebViewContainer.loadCCWebview(
             webView,
             resumeSessionId: session.resumeId,
             entryFileName: WebViewContainer.entryFileName(for: nil),
-            extensionPath: shim.extensionDirectory
+            extensionPath: shim.extensionDirectory,
+            look: shim.panelLook ?? .classic
         )
 
         let window = NSWindow(
