@@ -8534,6 +8534,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             {
                 cliResolvedModel = model
             }
+            Self.applyCompaction(ioMsg, to: data)
 
         case "stream_event":
             guard let event = ioMsg["event"] as? [String: Any],
@@ -8691,9 +8692,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 data.contextUsed = input + cacheCreate + cacheRead + output
             }
 
-        case "compact_boundary":
-            data.resetContext()
-
         default:
             break
         }
@@ -8713,6 +8711,20 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         let tokens = output - (thinking ?? 0)
         guard tokens >= 20, seconds >= 0.5 else { return nil }
         return Int((Double(tokens) / seconds).rounded())
+    }
+
+    /// A compaction marker. The CLI sends it as `type: "system"`, `subtype: "compact_boundary"`;
+    /// a `case "compact_boundary"` on the type never ran.
+    static func isCompactBoundary(_ ioMsg: [String: Any]) -> Bool {
+        ioMsg["type"] as? String == "system" && ioMsg["subtype"] as? String == "compact_boundary"
+            && isMainConversationMessage(ioMsg)
+    }
+
+    /// On a compaction marker, sets the meter to the CLI's `post_tokens` (0 when absent) and raises the ↻ indicator.
+    static func applyCompaction(_ ioMsg: [String: Any], to data: StatusBarData) {
+        guard isCompactBoundary(ioMsg) else { return }
+        let post = (ioMsg["compact_metadata"] as? [String: Any])?["post_tokens"] as? Int
+        data.resetContext(to: post ?? 0)
     }
 
     /// True when an io_message belongs to the main conversation rather than a
