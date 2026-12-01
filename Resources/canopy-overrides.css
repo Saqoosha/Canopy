@@ -248,6 +248,16 @@ body:not([data-look="new"]) pre code {
 
 /* ===== Misc ===== */
 
+/* The panel's own title row repeats the pane header, with the in-session title (persona tone leaks into it). */
+/* Collapsed, not display:none: the history dialog and popovers anchor to its buttons' rects. */
+[class*="root_"] > [class*="header_"]:has([class*="titleGroup_"]) {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+}
+
 /* checkbox 11px centered in 22px line-height = (22-11)/2 ≈ 5.5px */
 body:not([data-look="new"]) [class*="todoItem_"] [class*="checkbox_"] {
   margin-top: 5.5px !important;
