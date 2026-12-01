@@ -145,7 +145,7 @@ enum SidebarLogicProbe {
                 func describe(_ outcome: ShimProcess.PanelLookOutcome) -> String {
                     switch outcome {
                     case .known(let look): look.rawValue
-                    case .cancelled(let reattach): "cancelled(\(reattach))"
+                    case .cancelled(let reattach, let endReason): "cancelled(\(reattach), \(endReason ?? "nil"))"
                     }
                 }
                 let lookShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
@@ -156,6 +156,10 @@ enum SidebarLogicProbe {
                 lookShim.publishPanelLook(.new)
                 record("look: the first report releases waiters and loads the page once; a later one is kept without a reload",
                        heard.items == ["classic"] && loads.items == ["classic"] && lookShim.panelLook == .new)
+                let late = Log()
+                lookShim.whenPanelLookKnown { late.items.append(describe($0)) }
+                record("look: an attach to a shim whose look is known is answered at once with the latest look",
+                       late.items == ["new"])
 
                 let stoppingShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
                 let outcomes = Log()
@@ -164,7 +168,14 @@ enum SidebarLogicProbe {
                 stoppingShim.whenPanelLookKnown { outcomes.items.append(describe($0)) }
                 stoppingShim.publishPanelLook(.new)
                 record("look: a stop answers waiting attaches, and one that arrives after it, instead of leaving them",
-                       outcomes.items == ["cancelled(true)", "cancelled(true)"] && stoppingShim.panelLook == nil)
+                       outcomes.items == ["cancelled(true, nil)", "cancelled(true, nil)"] && stoppingShim.panelLook == nil)
+
+                let endingShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                let ended = Log()
+                endingShim.whenPanelLookKnown { ended.items.append(describe($0)) }
+                endingShim.stop(mirrorEndReason: "closed on the Mac")
+                record("look: a stop that ends the session gives waiting attaches its reason, not a restart",
+                       ended.items == ["cancelled(false, closed on the Mac)"])
             }
             record("tabs: the host folder is read from the page's host state",
                    ConversationTabRouting.hostCwd(initFrame) == "/x"

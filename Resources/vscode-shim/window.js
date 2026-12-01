@@ -286,10 +286,9 @@ function webviewLookFromHtml(html) {
   return "classic";
 }
 
-function installWebviewHtml(webview, { reportLook }) {
+function installWebviewHtml(webview, { reportLook, onHtmlAssigned }) {
   let html = "";
-  // The last look actually written. Setting the same document twice (the
-  // extension reassigns html on some refreshes) must not reload the page.
+  // The last look reported; the same look assigned again is not reported.
   let reported;
   Object.defineProperty(webview, "html", {
     configurable: true,
@@ -299,6 +298,7 @@ function installWebviewHtml(webview, { reportLook }) {
     },
     set(value) {
       html = String(value ?? "");
+      if (onHtmlAssigned) onHtmlAssigned();
       if (!reportLook) return;
       const look = webviewLookFromHtml(html);
       if (look === reported) return;
@@ -318,7 +318,7 @@ function createWindow() {
   // Webview bridge
   // -------------------------------------------------------------------------
 
-  function createWebviewObject(_extensionUri, { reportLook = false } = {}) {
+  function createWebviewObject(_extensionUri, { reportLook = false, onHtmlAssigned } = {}) {
     const onDidReceiveMessageEmitter = new EventEmitter();
     // CommonMark cannot close a `**` span whose closer sits between CJK
     // punctuation and a CJK character, so Japanese replies render their markers
@@ -354,7 +354,7 @@ function createWindow() {
     };
     // Only the sidebar page reports. A plan-preview panel rewrites its own
     // document and must not flip the page Canopy is actually showing.
-    installWebviewHtml(webview, { reportLook });
+    installWebviewHtml(webview, { reportLook, onHtmlAssigned });
 
     const view = {
       webview,
@@ -405,11 +405,24 @@ function createWindow() {
     _activateFirstProvider() {
       const first = providers.values().next().value;
       if (!first) return;
-      const view = createWebviewObject(undefined, { reportLook: true });
+      let markAssigned;
+      const assigned = new Promise((resolve) => {
+        markAssigned = resolve;
+      });
+      const view = createWebviewObject(undefined, { reportLook: true, onHtmlAssigned: () => markAssigned() });
       activeView = view;
       const context = {};
-      // Returned so the caller can wait for an async provider before `ready`.
-      return first.resolveWebviewView(view, context, CancellationTokenNone);
+      const resolving = first.resolveWebviewView(view, context, CancellationTokenNone);
+      if (!resolving || typeof resolving.then !== "function") return undefined;
+      // For an async provider, a promise that settles on the first html
+      // assignment (the look is decided) or when the provider settles,
+      // whichever is first, so `ready` waits for the look and nothing else.
+      return Promise.race([
+        assigned,
+        Promise.resolve(resolving).catch((err) => {
+          process.stderr.write(`[vscode-shim] resolveWebviewView failed: ${err && err.stack}\n`);
+        }),
+      ]);
     },
 
     _handleWebviewMessage(message) {

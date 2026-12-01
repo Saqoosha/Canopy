@@ -3691,7 +3691,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         case known(WebViewLook)
         /// The host stopped or died before it reported. `reattach`: the stop is
         /// a restart, and the session is running again under a new shim.
-        case cancelled(reattach: Bool)
+        /// `endReason`: what clients are told about why the session ended.
+        case cancelled(reattach: Bool, endReason: String?)
     }
 
     /// Runs `body` once the host's look is known, or once the wait is cancelled
@@ -3734,10 +3735,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// held for the look is answered instead of left to the client's deadline;
     /// the connection is not attached to this shim yet, so `disconnectMirrors`
     /// does not reach it.
-    private func cancelPanelLookWaiters(reattach: Bool) {
+    private func cancelPanelLookWaiters(reattach: Bool, endReason: String?) {
         loadEntryForLook = nil
         guard panelLookCancellation == nil else { return }
-        let outcome = PanelLookOutcome.cancelled(reattach: reattach)
+        let outcome = PanelLookOutcome.cancelled(reattach: reattach, endReason: endReason)
         panelLookCancellation = outcome
         let waiters = panelLookWaiters
         panelLookWaiters.removeAll()
@@ -3769,7 +3770,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // Before disconnect. A look that arrives as this process dies must not
         // complete an attach against a shim that is going away, or reload a
         // page `restartSession` is about to drop.
-        cancelPanelLookWaiters(reattach: mirrorsReattach)
+        cancelPanelLookWaiters(reattach: mirrorsReattach, endReason: mirrorEndReason)
         disconnectMirrors(reason: mirrorEndReason, reattach: mirrorsReattach)
         // Clear the destination here too, whatever the connections' detaches
         // did. A crash still leaves the file; the key is per process, so a
@@ -4940,9 +4941,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 writeToStdin(pending)
             }
             pendingMessages.removeAll()
-            // A `webview_look` line is written before `ready` and was dispatched
-            // ahead of this one. Settling here is the extension that never
-            // assigns html, so the page is not left blank.
+            // No `webview_look` before `ready` (no html, or the shim's 5 s wait
+            // ran out): settle classic so the page is not left blank.
             if !panelLookSettled { publishPanelLook(.classic) }
 
         case "webview_look":
@@ -9318,8 +9318,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
     private func handleProcessExit(status: Int32, pid: pid_t, signaled: Bool = false) {
         // The host that would have decided the look is gone. Waiting attaches
-        // are refused rather than attached to it.
-        cancelPanelLookWaiters(reattach: false)
+        // are refused, with the reason attached clients are given.
+        cancelPanelLookWaiters(reattach: false, endReason: Self.sessionEndedReason(
+            fatalError: boundSession?.lastFatalError, status: status, signaled: signaled))
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
 

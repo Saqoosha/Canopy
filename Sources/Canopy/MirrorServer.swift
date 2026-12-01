@@ -755,9 +755,9 @@ final class MirrorConnection: MirrorSink {
         let frames = resumeFrames
         let wantsStatus = dict["status"] as? Bool == true
         let wantsUsage = dict["usage"] as? Bool == true
-        let deliverAttach = { [weak self] in
+        let deliverAttach = { [weak self] (look: WebViewLook) in
             guard let self, !self.cleanedUp else { return }
-            self.sendAttachOk(shim: shim, sessionId: resolvedId, prefetchId: prefetchId,
+            self.sendAttachOk(shim: shim, look: look, sessionId: resolvedId, prefetchId: prefetchId,
                               resumeFrames: frames, cursor: cursor,
                               wantsStatus: wantsStatus, wantsUsage: wantsUsage)
         }
@@ -770,11 +770,14 @@ final class MirrorConnection: MirrorSink {
         shim.whenPanelLookKnown { [weak self] outcome in
             guard let self, !self.cleanedUp else { return }
             switch outcome {
-            case .known:
-                deliverAttach()
-            case .cancelled(let reattach):
+            case .known(let look):
+                deliverAttach(look)
+            case .cancelled(let reattach, let endReason):
+                logger.notice("[mirror-server] \(resolvedId, privacy: .public) stopped before its look was known (reattach=\(reattach), reason=\(endReason ?? "none", privacy: .public))")
                 if reattach, self.reattachesAfterRestart {
                     self.endForSessionRestart()
+                } else if let endReason {
+                    self.endFromServer(reason: endReason)
                 } else {
                     self.failAttach("the session stopped before it finished starting")
                 }
@@ -784,10 +787,9 @@ final class MirrorConnection: MirrorSink {
 
     /// `attach_ok` and everything that has to follow it in the same turn.
     /// `look` is the host's decision; `html` is the page written with it.
-    private func sendAttachOk(shim: ShimProcess, sessionId: String, prefetchId: String,
+    private func sendAttachOk(shim: ShimProcess, look: WebViewLook, sessionId: String, prefetchId: String,
                               resumeFrames: [MirrorFrameRing.Frame]?, cursor: MirrorResumeCursor?,
                               wantsStatus: Bool, wantsUsage: Bool) {
-        let look = shim.panelLook ?? .classic
         // Sent before `attachMirror`, so it is the first line the client sees after attaching.
         sendJSONObject([
             "type": "attach_ok",

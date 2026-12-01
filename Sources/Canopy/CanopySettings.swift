@@ -258,7 +258,7 @@ final class CanopySettings {
         guard let data = try? Data(contentsOf: filePath),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            logger.info("No settings file found, using defaults")
+            logger.info("No readable settings file, using defaults")
             return
         }
 
@@ -427,16 +427,29 @@ final class CanopySettings {
     }
 
     /// The file as it is now, for a read-modify-write. `[:]` when there is no
-    /// file; nil when one exists but does not parse, so a save does not replace
+    /// file; nil when one exists but cannot be read or parsed, so a save does not replace
     /// every setting in it with only the keys this process knows. The vscode
     /// shim writes keys here too (`workspace.js` `update`).
     private func loadCurrentDict() -> [String: Any]? {
-        guard let data = try? Data(contentsOf: filePath) else { return [:] }
-        guard let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            logger.error("Settings file does not parse; not saving over it")
+        let data: Data
+        do {
+            data = try Data(contentsOf: filePath)
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        } catch {
+            logger.error("Settings file \(self.filePath.path, privacy: .public) unreadable; not saving over it: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        return dict
+        do {
+            guard let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                logger.error("Settings file \(self.filePath.path, privacy: .public) is not a JSON object; not saving over it")
+                return nil
+            }
+            return dict
+        } catch {
+            logger.error("Settings file \(self.filePath.path, privacy: .public) does not parse; not saving over it: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     private func writeDict(_ dict: [String: Any]) {

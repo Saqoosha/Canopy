@@ -1159,6 +1159,18 @@ describe("workspace", () => {
     assert.deepEqual(canopy, { "canopy.mirrorPort": 1 });
   });
 
+  it("update(Workspace) of newLook still writes the workspace file", () => {
+    const settingsPath = path.join(tmpDir, "workspace-settings.json");
+    const canopySettingsPath = path.join(tmpDir, "canopy-settings.json");
+    fs.writeFileSync(canopySettingsPath, JSON.stringify({ "canopy.mirrorPort": 1 }));
+    const ws2 = createWorkspace({ cwd: tmpDir, settingsPath, canopySettingsPath, extensionPackageJson: {} });
+
+    ws2.getConfiguration("claudeCode").update("newLook", true, ConfigurationTarget.Workspace);
+
+    assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8"))["claudeCode.newLook"], true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(canopySettingsPath, "utf8")), { "canopy.mirrorPort": 1 });
+  });
+
   // Starting from {} would save one key over every setting in the file.
   it("update leaves a settings file that does not parse as it is", () => {
     const settingsPath = path.join(tmpDir, "workspace-settings.json");
@@ -1315,6 +1327,34 @@ describe("window webview bridge", () => {
     win._activateFirstProvider();
     const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
     assert.deepEqual(looks, [{ type: "webview_look", look: "new" }]);
+  });
+
+  // `ready` settles the look as classic, so an async provider must get to assign
+  // html first; work it does after that must not hold `ready`.
+  it("an async provider's wait ends at the html assignment, not when the provider settles", async () => {
+    let finish;
+    win.registerWebviewViewProvider("claude.sidebar", {
+      async resolveWebviewView(view) {
+        await Promise.resolve();
+        view.webview.html = newHtml;
+        await new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    });
+    await win._activateFirstProvider();
+    const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
+    assert.deepEqual(looks, [{ type: "webview_look", look: "new" }]);
+    finish();
+  });
+
+  it("an async provider that rejects before assigning html still ends the wait", async () => {
+    win.registerWebviewViewProvider("claude.sidebar", {
+      async resolveWebviewView() {
+        throw new Error("boom");
+      },
+    });
+    await win._activateFirstProvider();
   });
 
   it("a secondary panel's html does not report a look", () => {

@@ -15,7 +15,7 @@ private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "WebView")
 /// to be on the document that first loads `index.js`. Canopy keeps its own
 /// entry page; `ShimProcess` reports the host's choice and this value is what
 /// the page is written with. `.classic` is also the answer when the host never
-/// assigns html (an extension older than the new look).
+/// assigns html.
 enum WebViewLook: String, Equatable {
     case classic
     case new
@@ -297,18 +297,9 @@ struct WebViewContainer: NSViewRepresentable {
                 // actually reports back; until then a fast re-death keeps
                 // climbing toward the cap instead of looping forever.
                 connectionState?.status = .connected
-                // Reload the page so the CC extension re-boots and re-drives
-                // its init → launch_claude sequence against the NEW shim. The
-                // reused webview already booted against the dead shim and only
-                // gets `webview_ready` (an unused flag in the shim) otherwise,
-                // so without the reload the new Node process never receives
-                // launch_claude and the remote CLI is never re-spawned — the
-                // overlay would clear over a dead pane. didFinish then calls
-                // newShim.webViewDidFinishLoad() naturally.
-                // The page that booted against the dead shim must not stay up: it
-                // would send `init` at the new host. The replacement is written
-                // once that host reports its look, so the document is not loaded
-                // twice (once classic, then again new).
+                // The page must boot again so it re-drives init → launch_claude
+                // against the NEW shim; the reused one never would. It is written
+                // once that host reports its look, so it loads once, not twice.
                 WebViewContainer.installEntryLoader(
                     on: newShim, webView: webView, resumeSessionId: sessionId,
                     entryFileName: WebViewContainer.entryFileName(for: inheritedSession),

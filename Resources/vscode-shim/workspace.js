@@ -262,13 +262,9 @@ function saveJson(filePath, data) {
   }
 }
 
-// The one key a Global `update` writes to Canopy's settings file. Claude Code's
-// new-look host reads it only as `globalValue` (`$_`), the offer writes it with
-// `update("newLook", true, Global)`, and the setting's description says a
-// workspace value does not change it. Every other Global write (focusView,
-// hideOnboarding, preferredLocation in 2.1.332) stays on the workspace file:
-// redirecting them would make per-project values machine-wide, written by
-// daemon-hosted shims into the file the GUI owns.
+// The one key a Global `update` writes to Canopy's settings file: the new-look
+// host reads it as `globalValue`. Every other Global write stays on the
+// workspace file, so per-project values do not become machine-wide.
 const GLOBAL_SETTINGS_KEYS = new Set(["claudeCode.newLook"]);
 
 // VSCode built-in defaults that aren't in any extension's package.json.
@@ -379,9 +375,7 @@ function createConfiguration(settingsPath, extensionPackageJson, canopySettingsP
           }
           saveJson(file, current);
         } catch (err) {
-          // Logged and skipped, not rejected: the shim has no unhandledRejection
-          // handler, and an extension that does not await `update` would take
-          // the whole process down with the rejection.
+          // Logged, not rejected: the extension does not await some updates.
           process.stderr.write(`[vscode-shim] settings update of ${fullKey} failed: ${err.message}\n`);
         }
         return Promise.resolve();

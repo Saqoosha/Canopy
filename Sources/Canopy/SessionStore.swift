@@ -2378,8 +2378,8 @@ final class SessionStore {
 
     /// `workbench.action.reloadWindow`, from the extension host. A pane remounts
     /// on its own. A headless session (this process is the daemon) is started
-    /// again here, and clients that re-attach are told the session is restarting
-    /// rather than dropped. The new host re-reads `WindowLook`; the page is
+    /// again here, and its clients that re-attach are told the session is
+    /// restarting rather than dropped. The new host re-reads `WindowLook`; the page is
     /// written from that host's html, not from the one that asked.
     func reloadForExtensionHost(_ session: OpenSession) {
         let id = session.id
