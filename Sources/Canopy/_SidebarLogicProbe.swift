@@ -6036,6 +6036,14 @@ enum SidebarLogicProbe {
                    newVisible: ["A", "A", "B"])
                    == ["A", "h1", "B"])
 
+        // --- compact boundary ---
+        record("compact boundary: the CLI's system/compact_boundary frame is recognised",
+               ShimProcess.isCompactBoundary(["type": "system", "subtype": "compact_boundary"]))
+        record("compact boundary: a bare type, another subtype or a subagent's boundary is not",
+               !ShimProcess.isCompactBoundary(["type": "compact_boundary"])
+                   && !ShimProcess.isCompactBoundary(["type": "system", "subtype": "init"])
+                   && !ShimProcess.isCompactBoundary(["type": "system", "subtype": "compact_boundary", "parent_tool_use_id": "toolu_x"]))
+
         // --- MirrorSubagentFilter ---
         do {
             func launch(_ id: String, name: String = "Agent", parent: String? = nil) -> [String: Any] {
