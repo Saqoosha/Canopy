@@ -38,6 +38,19 @@
   --app-text-secondary: var(--vscode-descriptionForeground);
 }
 
+/* New look: the panel's page background is --vscode-editor-background (editor mode); white matches the pane around it.
+   Its code size is --vscode-editor-font-size; 13px matches the classic code blocks. */
+:root:has(> body[data-look="new"]) {
+  --vscode-editor-background: #ffffff !important;
+  --vscode-editor-font-size: 13px !important;
+}
+/* New look: WKWebView drew the model menu's scrollbar black with `scrollbar-color` on body (newLook.css's own,
+   inherited by `*`) or on the menu element; set on every element, it draws normally (measured in a Debug build).
+   #dadcdd is the theme's scrollbar slider (#09131626) over white, made opaque. */
+body[data-look="new"] * {
+  scrollbar-color: #dadcdd transparent !important;
+}
+
 /* The same --app-* values for the new look, at zero specificity: newLook.css wins where it defines one. */
 :where(:root) {
   --app-code-background: #f5f5f0;
