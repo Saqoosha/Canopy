@@ -274,8 +274,8 @@ final class StatusBarData {
         return "\(n)"
     }
 
-    func resetContext() {
-        contextUsed = 0
+    func resetContext(to used: Int) {
+        contextUsed = used
         didCompact = true
     }
 

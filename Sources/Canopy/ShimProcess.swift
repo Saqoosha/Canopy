@@ -1039,6 +1039,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// list. Snapshots are pushed to `statusBarData.subagents` on change.
     private var subagentTracker = SubagentTracker()
 
+    /// Which subagent frames Mac mirror pages receive; see `MirrorSubagentFilter`.
+    private var mirrorSubagentFilter = MirrorSubagentFilter()
+
     /// True when the most recent assistant message contained a
     /// `tool_use` block whose name is `AskUserQuestion`. Drives `isAsking`
     /// once the result event fires and `isWorking` goes false.
@@ -5716,6 +5719,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return out
     }
 
+    /// The CLI frame inside a `from-extension` `io_message` payload.
+    nonisolated static func ioMessage(in payload: [String: Any]) -> [String: Any]? {
+        guard let nested = payload["message"] as? [String: Any], nested["type"] as? String == "io_message" else { return nil }
+        return nested["message"] as? [String: Any]
+    }
+
     private func sendToWebView(_ message: Any) {
         guard let dict = message as? [String: Any] else {
             logger.warning("sendToWebView: message is not a dictionary: \(String(describing: type(of: message)), privacy: .public)")
@@ -5796,6 +5805,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
         // Before the guard: a headless session with its phone gone is exactly when the ring must keep recording.
         let stamped = stampedForResume(payload)
+        // Before the guard too, so the filter has seen the launch when a mirror attaches later.
+        let macMirrorsReceive = Self.ioMessage(in: payload).map { mirrorSubagentFilter.observe($0) } ?? true
         guard webView != nil || !mirrors.isEmpty else {
             // A session started for a mirror (`SessionStore.startHeadlessSession`)
             // has no page here by design, and its CLI keeps talking after the
@@ -5810,6 +5821,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         for (key, mirror) in mirrors {
             guard let target = mirror.sink else { stale.append(key); continue }
             let isPhone = (target as? MirrorConnection)?.isMacClient == false
+            // The phone draws subagent frames itself and resumes from the ring, which keeps every frame.
+            guard isPhone || macMirrorsReceive else { continue }
             post(Self.retargeted(isPhone ? stamped : quieted, from: channelId, to: mirror.channelId), to: target)
         }
         for key in stale { mirrors[key] = nil }
@@ -7021,6 +7034,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // it costs a line and removes the trace.
         bgIdleBackstopReadInFlight = false
         subagentTracker = SubagentTracker()
+        mirrorSubagentFilter = MirrorSubagentFilter()
         statusBarData?.subagents = []
         // A keep-alive in flight when the process died will never be answered,
         // and its latch is wide: it claims `command_lifecycle` and
@@ -8623,6 +8637,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             {
                 cliResolvedModel = model
             }
+            Self.applyCompaction(ioMsg, to: data)
 
         case "stream_event":
             guard let event = ioMsg["event"] as? [String: Any],
@@ -8780,9 +8795,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 data.contextUsed = input + cacheCreate + cacheRead + output
             }
 
-        case "compact_boundary":
-            data.resetContext()
-
         default:
             break
         }
@@ -8802,6 +8814,20 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         let tokens = output - (thinking ?? 0)
         guard tokens >= 20, seconds >= 0.5 else { return nil }
         return Int((Double(tokens) / seconds).rounded())
+    }
+
+    /// A compaction marker. The CLI sends it as `type: "system"`, `subtype: "compact_boundary"`;
+    /// a `case "compact_boundary"` on the type never ran.
+    static func isCompactBoundary(_ ioMsg: [String: Any]) -> Bool {
+        ioMsg["type"] as? String == "system" && ioMsg["subtype"] as? String == "compact_boundary"
+            && isMainConversationMessage(ioMsg)
+    }
+
+    /// On a compaction marker, sets the meter to the CLI's `post_tokens` (0 when absent) and raises the ↻ indicator.
+    static func applyCompaction(_ ioMsg: [String: Any], to data: StatusBarData) {
+        guard isCompactBoundary(ioMsg) else { return }
+        let post = (ioMsg["compact_metadata"] as? [String: Any])?["post_tokens"] as? Int
+        data.resetContext(to: post ?? 0)
     }
 
     /// True when an io_message belongs to the main conversation rather than a
