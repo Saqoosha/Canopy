@@ -6056,23 +6056,22 @@ enum SidebarLogicProbe {
                 ["type": "assistant", "parent_tool_use_id": parent,
                  "message": ["content": [["type": "text", "text": "x"]]] as [String: Any]]
             }
-            let boundary: [String: Any] = ["type": "system", "subtype": "compact_boundary"]
             var filter = MirrorSubagentFilter()
             record("mirror subagent filter: a child of an unseen Agent call (launched before the replay) is held back",
                    !filter.observe(child(of: "toolu_old")))
-            record("mirror subagent filter: main frames pass, an Agent or Skill call's children pass",
+            record("mirror subagent filter: main frames pass, a running Agent or Skill call's children pass",
                    filter.observe(launch("toolu_fg")) && filter.observe(child(of: "toolu_fg"))
-                       && filter.observe(launch("toolu_task", name: "Skill")) && filter.observe(child(of: "toolu_task")))
-            record("mirror subagent filter: a nested agent's children pass",
+                       && filter.observe(launch("toolu_skill", name: "Skill")) && filter.observe(child(of: "toolu_skill")))
+            record("mirror subagent filter: a nested agent's children pass while it runs",
                    filter.observe(launch("toolu_inner", parent: "toolu_fg")) && filter.observe(child(of: "toolu_inner"))
-                       && filter.observe(result("toolu_inner", parent: "toolu_fg")))
-            record("mirror subagent filter: a background agent's children still pass after its ack",
-                   filter.observe(result("toolu_task")) && filter.observe(child(of: "toolu_task")))
-            record("mirror subagent filter: after a compact boundary only a still-running call's children pass",
-                   filter.observe(boundary) && !filter.observe(child(of: "toolu_task"))
-                       && filter.observe(child(of: "toolu_fg")) && !filter.observe(child(of: "toolu_inner")))
-            record("mirror subagent filter: non-conversation frames pass",
-                   filter.observe(["type": "stream_event"]) && filter.observe(["type": "result"]))
+                       && filter.observe(result("toolu_inner", parent: "toolu_fg")) && !filter.observe(child(of: "toolu_inner")))
+            record("mirror subagent filter: after the call's tool_result (a background ack) its children are held back",
+                   filter.observe(result("toolu_fg")) && !filter.observe(child(of: "toolu_fg"))
+                       && filter.observe(child(of: "toolu_skill")))
+            record("mirror subagent filter: non-conversation frames pass, a stream_event with a parent id too",
+                   filter.observe(["type": "stream_event", "parent_tool_use_id": "toolu_old"])
+                       && filter.observe(["type": "system", "subtype": "compact_boundary"])
+                       && filter.observe(["type": "result"]))
         }
 
         // --- SubagentTracker ---
