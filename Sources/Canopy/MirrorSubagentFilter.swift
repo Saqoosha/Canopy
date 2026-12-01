@@ -11,36 +11,40 @@ import Foundation
 /// which saw the launch live, hides it. Measured 2026-12-01 on a session whose two
 /// background agents were launched before a compaction.
 ///
-/// So a mirror gets a subagent frame only while its parent `Agent` call is still
-/// waiting for its `tool_result`, which is when the page draws it (a foreground
-/// agent). The first `tool_result` ends that: either the agent finished, or the
-/// call was a background launch and the result is its ack, after which the
-/// primary page hides the agent's frames too. Nested agents follow the same rule
-/// through the frames that are forwarded.
+/// So a mirror gets a subagent frame only when its parent call is one a
+/// replay would contain: launched since the last compact boundary, or still
+/// waiting for its `tool_result` (a foreground agent, which the page draws).
+/// Nested agents follow the same rule through the frames that are forwarded.
 ///
 /// Pure value type so `_SidebarLogicProbe` can test it without a shim.
 struct MirrorSubagentFilter {
-    /// `Agent` calls whose subagent frames mirrors receive.
-    private(set) var forwardedParents: Set<String> = []
+    /// Tool calls launched since the last compact boundary.
+    private(set) var launched: Set<String> = []
+    /// Tool calls still waiting for their `tool_result`.
+    private(set) var pending: Set<String> = []
 
     /// Feed one io_message; true when mirrors should receive it.
     mutating func observe(_ ioMsg: [String: Any]) -> Bool {
         let type = ioMsg["type"] as? String
+        if type == "system", ioMsg["subtype"] as? String == "compact_boundary" {
+            launched = pending
+            return true
+        }
         guard type == "assistant" || type == "user" else { return true }
-        if let parent = ioMsg["parent_tool_use_id"] as? String, !forwardedParents.contains(parent) {
+        if let parent = ioMsg["parent_tool_use_id"] as? String, !launched.contains(parent), !pending.contains(parent) {
             return false
         }
         let content = (ioMsg["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
         for block in content {
             switch block["type"] as? String {
             case "tool_use":
-                if let name = block["name"] as? String, name == "Agent" || name == "Task",
-                   let id = block["id"] as? String
-                {
-                    forwardedParents.insert(id)
+                // Any call, not only `Agent`: a Skill's nested turn arrives the same way.
+                if let id = block["id"] as? String {
+                    launched.insert(id)
+                    pending.insert(id)
                 }
             case "tool_result":
-                if let id = block["tool_use_id"] as? String { forwardedParents.remove(id) }
+                if let id = block["tool_use_id"] as? String { pending.remove(id) }
             default:
                 break
             }
