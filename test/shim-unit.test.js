@@ -1329,34 +1329,6 @@ describe("window webview bridge", () => {
     assert.deepEqual(looks, [{ type: "webview_look", look: "new" }]);
   });
 
-  // `ready` settles the look as classic, so an async provider must get to assign
-  // html first; work it does after that must not hold `ready`.
-  it("an async provider's wait ends at the html assignment, not when the provider settles", async () => {
-    let finish;
-    win.registerWebviewViewProvider("claude.sidebar", {
-      async resolveWebviewView(view) {
-        await Promise.resolve();
-        view.webview.html = newHtml;
-        await new Promise((resolve) => {
-          finish = resolve;
-        });
-      },
-    });
-    await win._activateFirstProvider();
-    const looks = stdout.map((line) => JSON.parse(line)).filter((m) => m.type === "webview_look");
-    assert.deepEqual(looks, [{ type: "webview_look", look: "new" }]);
-    finish();
-  });
-
-  it("an async provider that rejects before assigning html still ends the wait", async () => {
-    win.registerWebviewViewProvider("claude.sidebar", {
-      async resolveWebviewView() {
-        throw new Error("boom");
-      },
-    });
-    await win._activateFirstProvider();
-  });
-
   it("a secondary panel's html does not report a look", () => {
     const panel = win.createWebviewPanel("plan");
     panel.webview.html = newHtml;

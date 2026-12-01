@@ -9320,7 +9320,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // The host that would have decided the look is gone. Waiting attaches
         // are refused, with the reason attached clients are given.
         cancelPanelLookWaiters(reattach: false, endReason: Self.sessionEndedReason(
-            fatalError: boundSession?.lastFatalError, status: status, signaled: signaled))
+            fatalError: boundSession?.lastFatalError ?? recordedBrokenPipeReason(), status: status, signaled: signaled))
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
 

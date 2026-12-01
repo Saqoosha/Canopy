@@ -38,6 +38,19 @@
   --app-text-secondary: var(--vscode-descriptionForeground);
 }
 
+/* The same --app-* values for the new look, at zero specificity: newLook.css wins where it defines one. */
+:where(:root) {
+  --app-code-background: #f5f5f0;
+  --app-link-color: var(--vscode-textLink-foreground);
+  --app-link-foreground: var(--vscode-textLink-foreground);
+  --app-link: var(--vscode-textLink-foreground);
+  --app-font-family-mono: var(--vscode-editor-font-family, monospace);
+  --app-background: var(--vscode-editor-background);
+  --app-root-background: var(--vscode-sideBar-background);
+  --app-secondary-text: var(--vscode-descriptionForeground);
+  --app-text-secondary: var(--vscode-descriptionForeground);
+}
+
 /* ===== VSCode webview defaults ===== */
 /* Replicated from VSCode's webview/browser/pre/index.html */
 @layer vscode-default {

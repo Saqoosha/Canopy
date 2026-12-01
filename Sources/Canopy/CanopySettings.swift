@@ -258,7 +258,11 @@ final class CanopySettings {
         guard let data = try? Data(contentsOf: filePath),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            logger.info("No readable settings file, using defaults")
+            if FileManager.default.fileExists(atPath: filePath.path) {
+                logger.error("Settings file \(self.filePath.path, privacy: .public) is unreadable or does not parse; using defaults, and changes will not be saved")
+            } else {
+                logger.info("No settings file found, using defaults")
+            }
             return
         }
 
