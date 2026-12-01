@@ -6043,6 +6043,20 @@ enum SidebarLogicProbe {
                !ShimProcess.isCompactBoundary(["type": "compact_boundary"])
                    && !ShimProcess.isCompactBoundary(["type": "system", "subtype": "init"])
                    && !ShimProcess.isCompactBoundary(["type": "system", "subtype": "compact_boundary", "parent_tool_use_id": "toolu_x"]))
+        do {
+            let data = StatusBarData()
+            data.contextUsed = 600_000
+            ShimProcess.applyCompaction(["type": "system", "subtype": "compact_boundary",
+                                         "compact_metadata": ["trigger": "manual", "pre_tokens": 600_000, "post_tokens": 43_518]], to: data)
+            record("compact boundary: the meter takes post_tokens and shows the indicator",
+                   data.contextUsed == 43_518 && data.didCompact, "contextUsed=\(data.contextUsed)")
+            let bare = StatusBarData()
+            bare.contextUsed = 600_000
+            ShimProcess.applyCompaction(["type": "system", "subtype": "compact_boundary"], to: bare)
+            ShimProcess.applyCompaction(["type": "system", "subtype": "init"], to: data)
+            record("compact boundary: no post_tokens resets to 0; another system frame changes nothing",
+                   bare.contextUsed == 0 && bare.didCompact && data.contextUsed == 43_518)
+        }
 
         // --- MirrorSubagentFilter ---
         do {
