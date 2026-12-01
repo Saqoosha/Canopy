@@ -16,8 +16,7 @@
 
 /* Classic panel only. On the root element, so the html background (overscroll,
    a short transcript) and the root scroller get Canopy's white too, and so these
-   outrank index.css's own `html` values. Not under the new look: they would
-   outrank its `html` tokens and flatten its palette. */
+   outrank index.css's own `html` values. The new look keeps its own palette. */
 :root:not(:has(> body[data-look="new"])) {
   /* Override theme-light.css to match Claude Desktop white backgrounds */
   --vscode-sideBar-background: #ffffff !important;
