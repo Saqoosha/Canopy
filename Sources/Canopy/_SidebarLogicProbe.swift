@@ -176,6 +176,11 @@ enum SidebarLogicProbe {
                 endingShim.stop(mirrorEndReason: "closed on the Mac")
                 record("look: a stop that ends the session gives waiting attaches its reason, not a restart",
                        ended.items == ["cancelled(false, closed on the Mac)"])
+                record("mirror drop: a restart announced while the pane is still spawning reattaches",
+                       mirrorPaneDrop(spawning: true, expectsSessionRestart: true) == .sessionRestarted
+                           && mirrorPaneDrop(spawning: true, expectsSessionRestart: false) == .failedOpen
+                           && mirrorPaneDrop(spawning: false, expectsSessionRestart: true) == .sessionRestarted
+                           && mirrorPaneDrop(spawning: false, expectsSessionRestart: false) == .disconnected)
             }
             record("tabs: the host folder is read from the page's host state",
                    ConversationTabRouting.hostCwd(initFrame) == "/x"

@@ -5,6 +5,22 @@ import os
 
 private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "MirrorPane")
 
+/// What a dropped mirror connection is. A restart the host already announced
+/// wins over "still spawning": `attach_ok` waits for the host's look, so that
+/// restart arrives before the pane has ever left `.spawning`. A drop with no
+/// such announcement, while still spawning, is a failed open.
+enum MirrorPaneDrop: Equatable {
+    case sessionRestarted
+    case failedOpen
+    case disconnected
+}
+
+func mirrorPaneDrop(spawning: Bool, expectsSessionRestart: Bool) -> MirrorPaneDrop {
+    if expectsSessionRestart { return .sessionRestarted }
+    if spawning { return .failedOpen }
+    return .disconnected
+}
+
 /// A pane showing another Mac's session: the same WKWebView `WebViewContainer`
 /// builds, driven over TCP by `RemoteMirrorBridge` instead of by a shim.
 /// Reuses `SessionWebViewHost` so a pane swap is the same in-place subview
@@ -353,7 +369,11 @@ struct MirrorPaneView: NSViewRepresentable {
                 session.fileTransfer.connectionDropped()
                 let showDrop = { [weak session, weak bridge] in
                     guard let session else { return }
-                    if case .spawning = session.status {
+                    let spawning: Bool
+                    if case .spawning = session.status { spawning = true } else { spawning = false }
+                    switch mirrorPaneDrop(spawning: spawning,
+                                          expectsSessionRestart: bridge?.expectsSessionRestart == true) {
+                    case .failedOpen:
                         if bridge?.sawAttachPending == true {
                             onFailure(isDaemon ? "This Mac's session service did not finish opening the session."
                                                : "\(machineName) did not finish opening the session.", false)
@@ -361,7 +381,7 @@ struct MirrorPaneView: NSViewRepresentable {
                             onFailure(isDaemon ? "Could not reach this Mac's session service."
                                                : "Could not reach \(machineName). Is its live mirror on?", false)
                         }
-                    } else if bridge?.expectsSessionRestart == true {
+                    case .sessionRestarted:
                         // Restarted in place (a removed worktree's move, an account switch, Restart):
                         // the new shim already runs, so re-attach without showing the drop.
                         logger.notice("[mirror-pane] session restarted on \(machineName, privacy: .public); re-attaching \(session.resumeId, privacy: .public)")
@@ -371,7 +391,7 @@ struct MirrorPaneView: NSViewRepresentable {
                             guard let session, let bridge, session.mirrorBridge === bridge else { return }
                             SessionStore.shared?.restartSession(session.id, notifyDaemon: false)
                         }
-                    } else {
+                    case .disconnected:
                         session.connection.status = .reconnectFailed
                         session.isThinking = false
                         session.isAsking = false
