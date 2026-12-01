@@ -14,3 +14,4 @@ Condensed from CLAUDE.md. Full original text: `git show 3b6a198:CLAUDE.md`. Log,
 - **"No sessions yet." with JSONLs on disk means a missing TCC Documents grant** — `tccutil reset SystemPolicyDocumentsFolder sh.saqoo.Canopy.debug`, then Allow.
 - **For "catch every X" install both local and global NSEvent monitors** — each sees only its own destination; local closures must `return event`. Reference: `DragCursorLock.installInterruptSafety`.
 - **Never `DispatchQueue.main.async` from `deinit`** — use `MainActor.assumeIsolated` as in `DragCursorLock`; the async gap lets a successor take effect first.
+- **`extractStatusData`'s `case "compact_boundary"` never runs.** It switches on the io_message `type`, but the CLI sends `type: "system", subtype: "compact_boundary"`, so the context meter resets only at the next assistant frame after a compaction. Not fixed.
