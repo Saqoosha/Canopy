@@ -325,9 +325,13 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
                 let local = hostIsThisMac ? extensionVersion.flatMap { $0.isEmpty ? nil : CCExtension.installedPath(version: $0) } : nil
                 // Interpolated unescaped into the entry HTML, so only a UUID from the host is accepted.
                 let resolvedId = (dict["sessionId"] as? String).flatMap { UUID(uuidString: $0) != nil ? $0 : nil } ?? sessionId
+                // `look` is the host's choice (`webview.html`). An older host omits
+                // it and the page stays the classic stylesheet.
+                let look = WebViewLook(rawValue: dict["look"] as? String ?? "") ?? .classic
                 WebViewContainer.loadCCWebview(webView, resumeSessionId: resolvedId,
                                                entryFileName: WebViewContainer.entryFileName(for: nil),
-                                               extensionPath: local, initialPrompt: takeComposerPrefill?())
+                                               extensionPath: local, initialPrompt: takeComposerPrefill?(),
+                                               look: look)
             }
             deliverOutcome(.attached)
             return

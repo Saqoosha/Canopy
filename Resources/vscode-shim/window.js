@@ -255,6 +255,59 @@ function shellCommandForTerminal(opts) {
   };
 }
 
+/**
+ * The look baked into the HTML the extension assigns to `webview.html`.
+ *
+ * Claude Code 2.1.333's `getHtmlForWebview` links `webview/newLook.css` and sets
+ * `<body data-look="new">` when its host-side `WindowLook` says so, and links
+ * `webview/index.css` with a plain `<body>` otherwise. Canopy does not render
+ * that HTML (the page is `entryHTML`), but the choice in it IS the host's
+ * decision — including experiment gates — so this reads the choice back out
+ * instead of recomputing the gates.
+ *
+ * Only the `<body>` open tag and stylesheet `<link>` hrefs count. The new-look
+ * document's own comment still mentions `webview/index.css`, and a later script
+ * can quote `data-look` without the page being the new look.
+ *
+ * @returns {"new" | "classic"}
+ */
+function webviewLookFromHtml(html) {
+  const text = String(html ?? "");
+  const body = /<body\b[^>]*>/i.exec(text);
+  if (body && /\bdata-look\s*=\s*(?:"new"|'new')/i.test(body[0])) return "new";
+  const linkRe = /<link\b[^>]*>/gi;
+  let link;
+  while ((link = linkRe.exec(text))) {
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(link[0]);
+    const url = href ? (href[1] ?? href[2] ?? "") : "";
+    const pathOnly = url.split(/[?#]/)[0];
+    if (/(?:^|\/)newLook\.css$/i.test(pathOnly)) return "new";
+  }
+  return "classic";
+}
+
+function installWebviewHtml(webview, { reportLook }) {
+  let html = "";
+  // The last look actually written. Setting the same document twice (the
+  // extension reassigns html on some refreshes) must not reload the page.
+  let reported;
+  Object.defineProperty(webview, "html", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return html;
+    },
+    set(value) {
+      html = String(value ?? "");
+      if (!reportLook) return;
+      const look = webviewLookFromHtml(html);
+      if (look === reported) return;
+      reported = look;
+      writeStdout({ type: "webview_look", look });
+    },
+  });
+}
+
 function createWindow() {
   const notifications = createNotificationHandler();
   const providers = new Map(); // viewType → provider
@@ -265,7 +318,7 @@ function createWindow() {
   // Webview bridge
   // -------------------------------------------------------------------------
 
-  function createWebviewObject(_extensionUri) {
+  function createWebviewObject(_extensionUri, { reportLook = false } = {}) {
     const onDidReceiveMessageEmitter = new EventEmitter();
     // CommonMark cannot close a `**` span whose closer sits between CJK
     // punctuation and a CJK character, so Japanese replies render their markers
@@ -297,9 +350,11 @@ function createWindow() {
       },
       cspSource: "",
       options: { enableScripts: true, localResourceRoots: [] },
-      html: "", // setter is ignored
       _onDidReceiveMessageEmitter: onDidReceiveMessageEmitter,
     };
+    // Only the sidebar page reports. A plan-preview panel rewrites its own
+    // document and must not flip the page Canopy is actually showing.
+    installWebviewHtml(webview, { reportLook });
 
     const view = {
       webview,
@@ -339,7 +394,7 @@ function createWindow() {
      * message conduit for protocol/control messages.
      */
     createWebviewPanel(viewType, _title, _showOptions, _options) {
-      const view = createWebviewObject();
+      const view = createWebviewObject(undefined, { reportLook: false });
       view.viewType = viewType;
       // Do NOT replace activeView — sidebar must remain the primary message conduit.
       // Panels (e.g. plan preview) are secondary; replacing activeView here breaks
@@ -350,7 +405,7 @@ function createWindow() {
     _activateFirstProvider() {
       const first = providers.values().next().value;
       if (!first) return;
-      const view = createWebviewObject();
+      const view = createWebviewObject(undefined, { reportLook: true });
       activeView = view;
       const context = {};
       first.resolveWebviewView(view, context, CancellationTokenNone);
@@ -596,6 +651,7 @@ function createWindow() {
 
 module.exports = {
   createWindow,
+  webviewLookFromHtml,
   OUTPUT_CHANNEL_MAX_LINES,
   OUTPUT_CHANNEL_MAX_BYTES,
   OUTPUT_CHANNEL_TRUNCATION_NOTE,

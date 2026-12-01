@@ -5,6 +5,39 @@ import os.log
 
 private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "WebView")
 
+/// Which stylesheet the extension host picked for the panel.
+///
+/// Claude Code 2.1.333 decides this in `WindowLook` (version, experiment gates,
+/// and the boolean user value of `claudeCode.newLook`) and writes it into
+/// `webview.html`: `webview/newLook.css` plus `<body data-look="new">`, or
+/// `webview/index.css` and no attribute. The webview script reads
+/// `document.body.dataset.look` once, at startup (`Hae`), so the attribute has
+/// to be on the document that first loads `index.js`. Canopy keeps its own
+/// entry page; `ShimProcess` reports the host's choice and this value is what
+/// the page is written with. `.classic` is also the answer when the host never
+/// assigns html (an extension older than the new look).
+enum WebViewLook: String, Equatable {
+    case classic
+    case new
+
+    /// Extension-relative stylesheet the entry page links.
+    var stylesheet: String {
+        switch self {
+        case .classic: return "webview/index.css"
+        case .new: return "webview/newLook.css"
+        }
+    }
+
+    /// The `<body>` open tag. `vscode-light` is Canopy's theme class either way;
+    /// `data-look` is present only for the new look, matching `getHtmlForWebview`.
+    var bodyTag: String {
+        switch self {
+        case .classic: return "<body class=\"vscode-light\">"
+        case .new: return "<body class=\"vscode-light\" data-look=\"new\">"
+        }
+    }
+}
+
 struct WebViewContainer: NSViewRepresentable {
     let workingDirectory: URL
     var resumeSessionId: String?
@@ -217,7 +250,6 @@ struct WebViewContainer: NSViewRepresentable {
             // would target the live reconnected shim at quit time and kill
             // the user's session without confirmation.
             let inheritedSession = shimProcess?.boundSession
-            let pageExtension = shimProcess?.extensionDirectory
 
             // Clean up old shim's message handler
             let ucc = webView.configuration.userContentController
@@ -273,15 +305,18 @@ struct WebViewContainer: NSViewRepresentable {
                 // launch_claude and the remote CLI is never re-spawned — the
                 // overlay would clear over a dead pane. didFinish then calls
                 // newShim.webViewDidFinishLoad() naturally.
-                if let newExtension = newShim.extensionDirectory, newExtension != pageExtension {
-                    // An update installed since: the page must come from the extension the new shim runs.
-                    WebViewContainer.loadCCWebview(webView, resumeSessionId: sessionId,
-                                       entryFileName: WebViewContainer.entryFileName(for: inheritedSession),
-                                       includeKeychainAuth: inheritedSession?.claudeAccount == nil,
-                                       extensionPath: newExtension)
-                } else {
-                    webView.reload()
-                }
+                // The page that booted against the dead shim must not stay up: it
+                // would send `init` at the new host. The replacement is written
+                // once that host reports its look, so the document is not loaded
+                // twice (once classic, then again new).
+                WebViewContainer.installEntryLoader(
+                    on: newShim, webView: webView, resumeSessionId: sessionId,
+                    entryFileName: WebViewContainer.entryFileName(for: inheritedSession),
+                    includeKeychainAuth: inheritedSession?.claudeAccount == nil
+                )
+                webView.loadHTMLString(
+                    "<html><body style='background:#ffffff'></body></html>", baseURL: nil
+                )
             } else {
                 logger.error("Reconnect attempt \(self.reconnectAttempt) failed: shim start returned false")
                 ucc.removeScriptMessageHandler(forName: "vscodeHost")
@@ -584,7 +619,15 @@ struct WebViewContainer: NSViewRepresentable {
             }
         }
         if isFreshWebView {
-            loadCCWebview(webView)
+            // Not here. The host assigns `webview.html` during activation, after
+            // this returns, and the page's script snapshots `data-look` on that
+            // first load. `installEntryLoader` writes the page once the report
+            // arrives (or on `ready`, if this extension never assigns html).
+            Self.installEntryLoader(
+                on: shim, webView: webView, resumeSessionId: resumeSessionId,
+                entryFileName: Self.entryFileName(for: boundSession),
+                includeKeychainAuth: boundSession?.claudeAccount == nil
+            )
         }
         // Bind shim and webView to the OpenSession (canonical owner) so:
         //   - close button / status updates can reach the shim
@@ -626,18 +669,31 @@ struct WebViewContainer: NSViewRepresentable {
 
     // MARK: - Load CC webview
 
-    private func loadCCWebview(_ webView: WKWebView) {
-        Self.loadCCWebview(webView, resumeSessionId: resumeSessionId,
-                           entryFileName: Self.entryFileName(for: boundSession),
-                           includeKeychainAuth: boundSession?.claudeAccount == nil,
-                           extensionPath: boundSession?.shim?.extensionDirectory)
+    /// Writes and loads the entry page when `shim` reports a look, including a
+    /// look that is already known. A later different report loads again: the
+    /// host assigned a different document.
+    static func installEntryLoader(
+        on shim: ShimProcess, webView: WKWebView, resumeSessionId: String?, entryFileName: String,
+        includeKeychainAuth: Bool, initialPrompt: String? = nil
+    ) {
+        shim.loadEntryForLook = { [weak webView, weak shim] look in
+            guard let webView else { return }
+            loadCCWebview(
+                webView, resumeSessionId: resumeSessionId, entryFileName: entryFileName,
+                includeKeychainAuth: includeKeychainAuth, extensionPath: shim?.extensionDirectory,
+                initialPrompt: initialPrompt, look: look
+            )
+        }
+        if shim.panelLookSettled, let look = shim.panelLook {
+            shim.loadEntryForLook?(look)
+        }
     }
 
     /// Writes the entry HTML for `resumeSessionId` under `entryFileName` and
     /// loads it. Static so a mirror webview loads the exact page a pane does.
     static func loadCCWebview(
         _ webView: WKWebView, resumeSessionId: String?, entryFileName: String, includeKeychainAuth: Bool = true,
-        extensionPath: URL? = nil, initialPrompt: String? = nil
+        extensionPath: URL? = nil, initialPrompt: String? = nil, look: WebViewLook = .classic
     ) {
         guard let extPath = extensionPath ?? CCExtension.extensionPath() else {
             webView.loadHTMLString(
@@ -650,7 +706,7 @@ struct WebViewContainer: NSViewRepresentable {
 
         logger.info("Extension path: \(extPath.path, privacy: .public)")
         let html = entryHTML(resumeSessionId: resumeSessionId, includeKeychainAuth: includeKeychainAuth,
-                             initialPrompt: initialPrompt) {
+                             initialPrompt: initialPrompt, look: look) {
             extPath.appendingPathComponent($0).absoluteString
         }
 
@@ -692,7 +748,7 @@ struct WebViewContainer: NSViewRepresentable {
     /// account's, and injecting it would hide that account's own logged-out state and /login.
     static func entryHTML(
         resumeSessionId: String?, includeKeychainAuth: Bool = true, initialPrompt: String? = nil,
-        assetURL: (String) -> String
+        look: WebViewLook = .classic, assetURL: (String) -> String
     ) -> String {
         // Read bundled CSS/JS content for inline embedding
         // (Bundle.main is under /Applications, outside allowingReadAccessTo: homeDirectory,
@@ -711,11 +767,11 @@ struct WebViewContainer: NSViewRepresentable {
           <meta charset="UTF-8">
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
           <style>\(VSCodeStub.themeCSSVariables)</style>
-          <link href="\(assetURL("webview/index.css"))" rel="stylesheet">
+          <link href="\(assetURL(look.stylesheet))" rel="stylesheet">
           <style>\(overridesCSS)</style>
           <style>\(prismCSS)</style>
         </head>
-        <body class="vscode-light">
+        \(look.bodyTag)
           <pre id="claude-error" style="display:none; position:fixed; top:0; left:0; right:0; z-index:9999; margin:0; padding:12px 16px; background:#fee2e2; color:#991b1b; font-size:13px; white-space:pre-wrap;"></pre>
           <script>new MutationObserver(function(){var e=document.getElementById('claude-error');if(e)e.style.display=e.textContent?'block':'none'}).observe(document.getElementById('claude-error'),{childList:true,characterData:true,subtree:true})</script>
           <div id="root"\(resumeSessionId.map { " data-initial-session=\"\($0)\"" } ?? "")\(initialPrompt.map { " data-initial-prompt=\"\(htmlAttributeEscaped($0))\"" } ?? "")\(includeKeychainAuth ? Self.initialAuthStatusAttr() : "")></div>

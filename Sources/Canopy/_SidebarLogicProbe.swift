@@ -127,6 +127,18 @@ enum SidebarLogicProbe {
                    page.contains("data-initial-prompt=\"a&quot;b\"")
                        && !WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false) { $0 }
                            .contains("data-initial-prompt"))
+            // The inlined overrides also mention these names. Match the tags the page is built from.
+            let classicPage = WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false) { $0 }
+            let newPage = WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false, look: .new) { $0 }
+            record("look: a classic page links index.css and sets no data-look",
+                   classicPage.contains("<link href=\"webview/index.css\"")
+                       && classicPage.contains("<body class=\"vscode-light\">")
+                       && !classicPage.contains("<link href=\"webview/newLook.css\"")
+                       && !classicPage.contains("<body class=\"vscode-light\" data-look=\"new\">"))
+            record("look: a new page links newLook.css and sets data-look",
+                   newPage.contains("<link href=\"webview/newLook.css\"")
+                       && newPage.contains("<body class=\"vscode-light\" data-look=\"new\">")
+                       && !newPage.contains("<link href=\"webview/index.css\""))
             record("tabs: the host folder is read from the page's host state",
                    ConversationTabRouting.hostCwd(initFrame) == "/x"
                        && ConversationTabRouting.hostCwd(updateFrame) == nil

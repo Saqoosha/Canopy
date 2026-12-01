@@ -2376,6 +2376,28 @@ final class SessionStore {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// `workbench.action.reloadWindow`, from the extension host. A pane remounts
+    /// on its own. A headless session (this process is the daemon) is started
+    /// again here, and clients that re-attach are told the session is restarting
+    /// rather than dropped. The new host re-reads `WindowLook`; the page is
+    /// written from that host's html, not from the one that asked.
+    func reloadForExtensionHost(_ session: OpenSession) {
+        let id = session.id
+        let resumeId = session.resumeId
+        let paned = panes.contains { pane in
+            if case .session(let sid) = pane.content { return sid == id }
+            return false
+        }
+        if paned {
+            restartSession(id, notifyDaemon: false)
+            return
+        }
+        restartSession(id, notifyDaemon: false, mirrorsReattach: true)
+        if startHeadlessSession(resumeId: resumeId) == nil {
+            logger.error("[look] session did not come back after reloadWindow (\(resumeId, privacy: .public))")
+        }
+    }
+
     /// Tear down a session's shim and webview and build both again, resuming
     /// the same conversation, without touching the row or the pane it sits in.
     ///
@@ -2406,6 +2428,7 @@ final class SessionStore {
     /// mounts a `SessionContainer` for it, so no shim would be built, and
     /// `.spawning` renders as the breathing "working" dot on a session that is
     /// running nothing. `startIfDormant(_:)` picks it up when a pane takes it.
+    ///
     /// `mirrorsReattach`: the caller starts the session again before returning, so its
     /// mirror clients are told to re-attach rather than dropped (`ShimProcess.stop`).
     func restartSession(_ id: UUID, notifyDaemon: Bool = true, mirrorsReattach: Bool = false) {

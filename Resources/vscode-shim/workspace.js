@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
-const { Uri, Disposable, EventEmitter, RelativePattern } = require("./types.js");
+const { Uri, Disposable, EventEmitter, RelativePattern, ConfigurationTarget } = require("./types.js");
 
 // ---------------------------------------------------------------------------
 // Glob matching (simple implementation)
@@ -326,15 +326,26 @@ function createConfiguration(settingsPath, extensionPackageJson, canopySettingsP
         );
       },
 
-      update(key, value, _target) {
+      update(key, value, target) {
         const fullKey = section ? `${section}.${key}` : key;
-        const current = loadJson(settingsPath);
+        // Global is the user settings file. `inspect` reports that layer as
+        // `globalValue`, which is the only layer Claude Code's new-look host
+        // reads (`$_`). The offer calls `update("newLook", true, Global)`, and
+        // the setting's own description says a workspace value does not change
+        // it. Workspace and WorkspaceFolder stay on the workspace file, which
+        // is what every previous caller wrote.
+        const file =
+          target === ConfigurationTarget.Global && canopySettingsPath
+            ? canopySettingsPath
+            : settingsPath;
+        const current = loadJson(file);
         if (value === undefined) {
           delete current[fullKey];
         } else {
           current[fullKey] = value;
         }
-        saveJson(settingsPath, current);
+        saveJson(file, current);
+        return Promise.resolve();
       },
 
       inspect(key) {

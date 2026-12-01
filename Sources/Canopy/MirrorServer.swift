@@ -745,15 +745,43 @@ final class MirrorConnection: MirrorSink {
         }
         // Only for a client that says it will use the answer; an older phone asks for the transcript itself.
         let prefetchId = (resumeFrames == nil && dict["prefetch"] as? Bool == true) ? "canopy-prefetch-\(UUID().uuidString)" : ""
+        // Held until the host has assigned `webview.html` (or reached `ready`
+        // without doing so). The phone renders `html` as sent, and a Mac pane
+        // reads `look` and writes the same page; either one sent before the
+        // host decides is the old stylesheet under a new-look host.
+        let frames = resumeFrames
+        let wantsStatus = dict["status"] as? Bool == true
+        let wantsUsage = dict["usage"] as? Bool == true
+        let deliverAttach = { [weak self] in
+            guard let self, !self.cleanedUp else { return }
+            self.sendAttachOk(shim: shim, sessionId: resolvedId, prefetchId: prefetchId,
+                              resumeFrames: frames, cursor: cursor,
+                              wantsStatus: wantsStatus, wantsUsage: wantsUsage)
+        }
+        if shim.panelLookSettled {
+            deliverAttach()
+        } else {
+            shim.whenPanelLookKnown { _ in deliverAttach() }
+        }
+    }
+
+    /// `attach_ok` and everything that has to follow it in the same turn.
+    /// `look` is the host's decision; `html` is the page written with it.
+    private func sendAttachOk(shim: ShimProcess, sessionId: String, prefetchId: String,
+                              resumeFrames: [MirrorFrameRing.Frame]?, cursor: MirrorResumeCursor?,
+                              wantsStatus: Bool, wantsUsage: Bool) {
+        let look = shim.panelLook ?? .classic
         // Sent before `attachMirror`, so it is the first line the client sees after attaching.
         sendJSONObject([
             "type": "attach_ok",
-            "sessionId": resolvedId,
+            "sessionId": sessionId,
             // The id the roster publishes this session under. A new session's
             // `sessionId` above is a placeholder the CLI's id replaces, and
             // this is what lets the client follow it.
             "hostSessionId": shim.boundSession?.id.uuidString ?? "",
-            "html": WebViewContainer.entryHTML(resumeSessionId: resolvedId, includeKeychainAuth: shim.claudeAccount == nil) {
+            "look": look.rawValue,
+            "html": WebViewContainer.entryHTML(resumeSessionId: sessionId, includeKeychainAuth: shim.claudeAccount == nil,
+                                               look: look) {
                 "\(Self.assetScheme)://ext/\($0)"
             },
             "userScripts": WebViewContainer.sessionUserScripts.map { ["source": $0.source, "atDocumentStart": $0.atDocumentStart] },
@@ -777,15 +805,15 @@ final class MirrorConnection: MirrorSink {
         }
         if !prefetchId.isEmpty {
             // Starts the extension reading the transcript while the phone is still loading the page.
-            shim.receiveFromMirror(Self.prefetchRequest(sessionId: resolvedId, requestId: prefetchId), from: self)
+            shim.receiveFromMirror(Self.prefetchRequest(sessionId: sessionId, requestId: prefetchId), from: self)
         }
         // Opt-in: a client that does not know the frame would post it into its page as a webview message.
-        if dict["status"] as? Bool == true, let data = shim.statusBarData {
+        if wantsStatus, let data = shim.statusBarData {
             let publisher = MirrorStatusPublisher(data: data) { [weak self] payload in self?.sendJSONObject(payload) }
             statusPublisher = publisher
             publisher.start()
         }
-        if isMacClient, dict["usage"] as? Bool == true {
+        if isMacClient, wantsUsage {
             let publisher = MirrorUsagePublisher(shim: shim) { [weak self] payload in self?.sendJSONObject(payload) }
             usagePublisher = publisher
             publisher.start()
