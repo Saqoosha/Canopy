@@ -16,8 +16,7 @@
 
 /* Classic panel only. On the root element, so the html background (overscroll,
    a short transcript) and the root scroller get Canopy's white too, and so these
-   outrank index.css's own `html` values. Not under the new look: they would
-   outrank its `html` tokens and flatten its palette. */
+   outrank index.css's own `html` values. The new look keeps its own palette. */
 :root:not(:has(> body[data-look="new"])) {
   /* Override theme-light.css to match Claude Desktop white backgrounds */
   --vscode-sideBar-background: #ffffff !important;
@@ -36,6 +35,19 @@
   --app-root-background: var(--vscode-sideBar-background);
   --app-secondary-text: var(--vscode-descriptionForeground);
   --app-text-secondary: var(--vscode-descriptionForeground);
+}
+
+/* New look: the panel's page background is --vscode-editor-background (editor mode); white matches the pane around it.
+   Its code size is --vscode-editor-font-size; 13px matches the classic code blocks. */
+:root:has(> body[data-look="new"]) {
+  --vscode-editor-background: #ffffff !important;
+  --vscode-editor-font-size: 13px !important;
+}
+/* New look: WKWebView drew the model menu's scrollbar black with `scrollbar-color` on body (newLook.css's own,
+   inherited by `*`) or on the menu element; set on every element, it draws normally (measured in a Debug build).
+   #dadcdd is the theme's scrollbar slider (#09131626) over white, made opaque. */
+body[data-look="new"] * {
+  scrollbar-color: #dadcdd transparent !important;
 }
 
 /* The same --app-* values for the new look, at zero specificity: newLook.css wins where it defines one. */
