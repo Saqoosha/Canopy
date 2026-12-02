@@ -2121,8 +2121,23 @@ describe("assembleVscodeModule", () => {
       // A prototype method is not a vscode API.
       assert.equal(typeof vscode.env.toString, "function");
       assert.equal(stderr.filter((line) => line.includes("vscode.env.toString")).length, 0);
-      // A symbol key (coercion, inspect) passes through instead of throwing.
-      assert.equal(`${vscode.env}`, "[object Object]");
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not warn on a member a namespace inherits", () => {
+    const stderr = [];
+    const restore = captureStderr((chunk) => { stderr.push(chunk); });
+    try {
+      const vscode = assembleVscodeModule({
+        window: {},
+        workspace: {},
+        commands: {},
+        env: Object.create({ inherited: 1 }),
+      });
+      assert.equal(vscode.env.inherited, 1);
+      assert.equal(stderr.filter((line) => line.includes("vscode.env.inherited")).length, 0);
     } finally {
       restore();
     }

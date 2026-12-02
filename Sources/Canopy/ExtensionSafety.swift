@@ -156,7 +156,7 @@ enum ExtensionCanary {
             }
             let verdict = outcome(stdout: buffer.text, exitStatus: nil)
             if verdict != .undecided { return logged(verdict, stdout: buffer.text, stderr: errBuffer.text) }
-            if !askedInit, !isReady(stdout: buffer.text), let problem = startupFailure(stderr: errBuffer.text) {
+            if !askedInit, let problem = startupFailure(stderr: errBuffer.text) {
                 return logged(.failed(problem), stdout: buffer.text, stderr: errBuffer.text)
             }
             if !askedInit, isReady(stdout: buffer.text) {

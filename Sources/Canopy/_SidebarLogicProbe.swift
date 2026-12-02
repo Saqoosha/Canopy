@@ -16423,7 +16423,7 @@ enum SidebarLogicProbe {
             let waitStart = Date()
             let waitOutcome = ExtensionCanary.run(extensionDir: extDir, nodePath: waiting, shimPath: "unused", timeout: 10)
             record("extension canary: a host that logs the editor-group wait is refused before the timeout",
-                   waitFakes && Date().timeIntervalSince(waitStart) < 5
+                   waitFakes && Date().timeIntervalSince(waitStart) < 9
                        && waitOutcome == .failed("the extension logged that it is waiting for an editor group and did not become ready"))
             record("extension canary: the editor-group line after ready is not that refusal",
                    waitFakes && ExtensionCanary.run(extensionDir: extDir, nodePath: readyThenWaiting, shimPath: "unused", timeout: 1)

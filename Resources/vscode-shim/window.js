@@ -359,6 +359,7 @@ function createWindow() {
       webview,
       visible: true,
       viewType: "",
+      title: "",
       show() {},
       onDidChangeVisibility: new EventEmitter().event,
       onDidDispose: new EventEmitter().event,
