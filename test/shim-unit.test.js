@@ -1271,6 +1271,60 @@ describe("window webview bridge", () => {
     assert.deepEqual(win.state, { focused: true, active: true });
   });
 
+  // VS Code never reports zero editor groups. 2.1.334's activate waits up to
+  // 60s on onDidChangeTabGroups when `all` is empty. The events must not fire
+  // on subscribe: a synthetic change runs the extension's unlock and ribbon
+  // listeners against this empty group.
+  it("reports one empty editor group, the same object as the active group", async () => {
+    const groups = win.tabGroups;
+    assert.equal(win.tabGroups, groups);
+    assert.equal(groups.all.length, 1);
+    const group = groups.all[0];
+    assert.equal(group, groups.activeTabGroup);
+    assert.equal(group.isActive, true);
+    assert.equal(group.viewColumn, ViewColumn.One);
+    assert.equal(group.activeTab, undefined);
+    assert.deepEqual([...group.tabs], []);
+    let tabsFired = 0;
+    let groupsFired = 0;
+    const tabsSub = groups.onDidChangeTabs(() => { tabsFired += 1; });
+    const groupsSub = groups.onDidChangeTabGroups(() => { groupsFired += 1; });
+    assert.equal(tabsFired, 0);
+    assert.equal(groupsFired, 0);
+    tabsSub.dispose();
+    groupsSub.dispose();
+    assert.equal(await groups.close(group, true), false);
+    assert.equal(groups.all.length, 1);
+    assert.equal(groups.all[0].tabs.length, 0);
+  });
+
+  it("the sidebar view has no panel-only members", () => {
+    let resolved;
+    win.registerWebviewViewProvider("test.view", { resolveWebviewView(view) { resolved = view; } });
+    win._activateFirstProvider();
+    assert.ok(resolved);
+    assert.equal(resolved.reveal, undefined);
+    assert.equal(resolved.dispose, undefined);
+    assert.equal(resolved.viewColumn, undefined);
+  });
+
+  it("a picture panel's reveal and dispose do not throw, and dispose fires once", () => {
+    const panel = win.createWebviewPanel(
+      "claudePicture",
+      "diagram",
+      { viewColumn: ViewColumn.Active, preserveFocus: true },
+    );
+    assert.equal(panel.title, "diagram");
+    assert.equal(panel.viewColumn, ViewColumn.Active);
+    let disposed = 0;
+    panel.onDidDispose(() => { disposed += 1; });
+    panel.reveal(panel.viewColumn, true);
+    panel.dispose();
+    panel.dispose();
+    assert.equal(disposed, 1);
+    assert.equal(panel.visible, false);
+  });
+
   it("webview.onDidReceiveMessage fires from _handleWebviewMessage", () => {
     const provider = {
       resolveWebviewView(_view, _ctx, _token) {},
@@ -1966,6 +2020,38 @@ describe("env", () => {
     sub.dispose();
     sub.dispose();
   });
+
+  // CC 2.1.334's activate maps this with the two workspace events and calls
+  // each one. A missing function throws after the editor-group wait.
+  it("onDidChangeShell returns a disposable and does not fire on subscribe", () => {
+    const env = createEnv({ machineIdPath: path.join(tmpDir, "machineId") });
+    let calls = 0;
+    const sub = env.onDidChangeShell(() => { calls += 1; });
+    assert.equal(calls, 0);
+    assert.equal(typeof sub.dispose, "function");
+    sub.dispose();
+    sub.dispose();
+  });
+
+  it("subscribes the way 2.1.334 activate does, once an editor group exists", () => {
+    const win = createWindow();
+    assert.ok(win.tabGroups.all.length > 0);
+    const env = createEnv({ machineIdPath: path.join(tmpDir, "machineId") });
+    const workspace = createWorkspace({
+      cwd: tmpDir,
+      settingsPath: path.join(tmpDir, "settings.json"),
+      extensionPackageJson: {},
+    });
+    let calls = 0;
+    const subs = [
+      workspace.onDidChangeConfiguration,
+      workspace.onDidChangeWorkspaceFolders,
+      env.onDidChangeShell,
+    ].map((subscribe) => subscribe(() => { calls += 1; }));
+    assert.equal(calls, 0);
+    assert.equal(subs.length, 3);
+    for (const sub of subs) sub.dispose();
+  });
 });
 
 describe("isTelemetryEnabledFromConfiguration", () => {
@@ -2014,6 +2100,49 @@ describe("assembleVscodeModule", () => {
     );
   });
 
+  it("warns once when a namespace is missing a member", () => {
+    const stdout = [];
+    const stderr = [];
+    _setWriter((data) => { stdout.push(data); });
+    const restore = captureStderr((chunk) => { stderr.push(chunk); });
+    try {
+      const vscode = assembleVscodeModule({
+        window: {},
+        workspace: {},
+        commands: {},
+        env: { shell: "/bin/zsh" },
+      });
+      assert.equal(vscode.env.shell, "/bin/zsh");
+      assert.equal(vscode.env.onDidChangeShell, undefined);
+      assert.equal(vscode.env.onDidChangeShell, undefined);
+      const warnings = stderr.filter((line) => line.includes("Unknown vscode API accessed: vscode.env.onDidChangeShell"));
+      assert.equal(warnings.length, 1);
+      assert.equal(stdout.filter((line) => line.includes("vscode.env.onDidChangeShell")).length, 1);
+      // A prototype method is not a vscode API.
+      assert.equal(typeof vscode.env.toString, "function");
+      assert.equal(stderr.filter((line) => line.includes("vscode.env.toString")).length, 0);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not warn on a member a namespace inherits", () => {
+    const stderr = [];
+    const restore = captureStderr((chunk) => { stderr.push(chunk); });
+    try {
+      const vscode = assembleVscodeModule({
+        window: {},
+        workspace: {},
+        commands: {},
+        env: Object.create({ inherited: 1 }),
+      });
+      assert.equal(vscode.env.inherited, 1);
+      assert.equal(stderr.filter((line) => line.includes("vscode.env.inherited")).length, 0);
+    } finally {
+      restore();
+    }
+  });
+
   it("lets the extension register a Quick Fix provider (2.1.331 does it in activate)", () => {
     const vscode = assembleVscodeModule({ window: {}, workspace: {}, commands: {}, env: {} });
     const registration = vscode.languages.registerCodeActionsProvider(
@@ -2039,10 +2168,17 @@ describe("assembleVscodeModule", () => {
       env: mockEnv,
     });
 
-    assert.equal(vscode.window, mockWindow);
-    assert.equal(vscode.workspace, mockWorkspace);
-    assert.equal(vscode.commands, mockCommands);
-    assert.equal(vscode.env, mockEnv);
+    // Namespaces are guarded, so the extension's object is not the one passed
+    // in. Own properties still pass through; dropping the guard restores
+    // identity and silences a missing member.
+    assert.notEqual(vscode.window, mockWindow);
+    assert.equal(vscode.window.name, mockWindow.name);
+    assert.notEqual(vscode.workspace, mockWorkspace);
+    assert.equal(vscode.workspace.name, mockWorkspace.name);
+    assert.notEqual(vscode.commands, mockCommands);
+    assert.equal(vscode.commands.name, mockCommands.name);
+    assert.notEqual(vscode.env, mockEnv);
+    assert.equal(vscode.env.name, mockEnv.name);
     assert.equal(vscode.version, "1.100.0");
     // Types should be spread in
     assert.equal(vscode.Uri, Uri);

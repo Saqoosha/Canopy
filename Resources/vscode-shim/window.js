@@ -359,6 +359,7 @@ function createWindow() {
       webview,
       visible: true,
       viewType: "",
+      title: "",
       show() {},
       onDidChangeVisibility: new EventEmitter().event,
       onDidDispose: new EventEmitter().event,
@@ -374,6 +375,26 @@ function createWindow() {
   function noopEvent(_listener) {
     return new Disposable(() => {});
   }
+
+  // VS Code always has one editor group, even with no tabs open. CC 2.1.334's
+  // activate awaits a wait (`Tve`) that returns at once when `all` is
+  // non-empty, and otherwise sits 60s on `onDidChangeTabGroups`. The events
+  // stay silent: a synthetic change would run the extension's unlock and
+  // ribbon listeners. `claude-vscode.window.open` looks up `activeTabGroup`
+  // in a Set built from `all`, so both are this one object.
+  const editorGroup = {
+    isActive: true,
+    viewColumn: 1, // ViewColumn.One
+    activeTab: undefined,
+    tabs: [],
+  };
+  const tabGroups = {
+    all: [editorGroup],
+    activeTabGroup: editorGroup,
+    onDidChangeTabs: noopEvent,
+    onDidChangeTabGroups: noopEvent,
+    close: async () => false,
+  };
 
   // -------------------------------------------------------------------------
   // Public API
@@ -392,9 +413,29 @@ function createWindow() {
      * IMPORTANT: Must not replace `activeView`; sidebar remains the primary
      * message conduit for protocol/control messages.
      */
-    createWebviewPanel(viewType, _title, _showOptions, _options) {
+    createWebviewPanel(viewType, title, showOptions, _options) {
       const view = createWebviewObject(undefined, { reportLook: false });
       view.viewType = viewType;
+      // Panel-only members, kept off the sidebar WebviewView. CC 2.1.334's
+      // picture panel calls `reveal`, the plan preview calls `reveal` and
+      // `dispose`. Neither panel is shown, so both are no-ops.
+      const onDidDisposeEmitter = new EventEmitter();
+      let disposed = false;
+      const column = showOptions && typeof showOptions === "object" ? showOptions.viewColumn : showOptions;
+      Object.assign(view, {
+        title: typeof title === "string" ? title : "",
+        active: false,
+        // A number or `{ viewColumn }`; Active is -1, Beside is -2.
+        viewColumn: typeof column === "number" ? column : 1,
+        reveal() {},
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          view.visible = false;
+          onDidDisposeEmitter.fire();
+        },
+        onDidDispose: onDidDisposeEmitter.event,
+      });
       // Do NOT replace activeView — sidebar must remain the primary message conduit.
       // Panels (e.g. plan preview) are secondary; replacing activeView here breaks
       // the sidebar's onDidReceiveMessage routing (e.g. ExitPlanMode responses).
@@ -615,13 +656,7 @@ function createWindow() {
     },
 
     get tabGroups() {
-      return {
-        all: [],
-        activeTabGroup: { tabs: [], isActive: true, viewColumn: 1 },
-        onDidChangeTabs: noopEvent,
-        onDidChangeTabGroups: noopEvent,
-        close: async () => false,
-      };
+      return tabGroups;
     },
 
     // Constant, and equal to the webview's own default. CC 2.1.332 destructures it

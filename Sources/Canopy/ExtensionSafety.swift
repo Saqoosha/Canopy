@@ -7,7 +7,8 @@ private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "ExtensionUp
 /// Starts a freshly downloaded Claude Code extension in a throwaway shim before Canopy adopts it.
 /// It checks activation and the page's `init` request, and runs no CLI. Extension updates that
 /// threw during `activate` (#193, #276) or while answering `init` (2.1.332, every new pane blank)
-/// would have been stopped here.
+/// would have been stopped here. 2.1.334 waits out its editor-group timeout before the throw, which
+/// is longer than this check, so that wait is refused from the log line rather than by silence.
 enum ExtensionCanary {
     enum Outcome: Equatable {
         case passed
@@ -57,6 +58,18 @@ enum ExtensionCanary {
             return .failed("the extension host exited with status \(exitStatus) before it \(ready ? "answered init" : "was ready")")
         }
         return .undecided
+    }
+
+    /// A reason to refuse the extension before it is `ready`, from the host's stderr.
+    /// The editor-group line is logged and then the extension sits for 60s, so a timeout
+    /// only says it never became ready and never reaches the `onDidChangeShell` throw
+    /// that follows the wait. The shim's `Unknown vscode API accessed:` warning is not a
+    /// reason: an extension that feature-checks an API it can live without logs it too.
+    static func startupFailure(stderr: String) -> String? {
+        if stderr.contains("Waiting for VS Code to list the editor groups") {
+            return "the extension logged that it is waiting for an editor group and did not become ready"
+        }
+        return nil
     }
 
     /// Runs the shim against `extensionDir` with a scratch HOME, so it touches none of the user's
@@ -143,12 +156,18 @@ enum ExtensionCanary {
             }
             let verdict = outcome(stdout: buffer.text, exitStatus: nil)
             if verdict != .undecided { return logged(verdict, stdout: buffer.text, stderr: errBuffer.text) }
+            if !askedInit, let problem = startupFailure(stderr: errBuffer.text) {
+                return logged(.failed(problem), stdout: buffer.text, stderr: errBuffer.text)
+            }
             if !askedInit, isReady(stdout: buffer.text) {
                 askedInit = true
                 // A failed write means the host is gone, which the next pass reports.
                 try? stdin.fileHandleForWriting.write(contentsOf: Data(initFrames.utf8))
             }
             Thread.sleep(forTimeInterval: 0.1)
+        }
+        if !askedInit, let problem = startupFailure(stderr: errBuffer.text) {
+            return logged(.failed(problem), stdout: buffer.text, stderr: errBuffer.text)
         }
         return logged(.failed("the extension host did not \(askedInit ? "answer init" : "become ready") within \(Int(timeout)) s"),
                       stdout: buffer.text, stderr: errBuffer.text)
