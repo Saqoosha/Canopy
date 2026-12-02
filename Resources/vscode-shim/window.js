@@ -355,32 +355,13 @@ function createWindow() {
     // document and must not flip the page Canopy is actually showing.
     installWebviewHtml(webview, { reportLook });
 
-    // `reveal` / `dispose` are what a WebviewPanel has and a WebviewView does
-    // not. CC 2.1.334's picture panel (`open_picture` → createWebviewPanel)
-    // calls `reveal`, and the plan preview calls both; a missing function
-    // throws back into the webview. Neither panel is shown in the sidebar
-    // webview, so both are no-ops. `dispose` fires `onDidDispose` once, which
-    // is how that picture panel clears its stored panel.
-    const onDidDisposeEmitter = new EventEmitter();
-    let disposed = false;
     const view = {
       webview,
       visible: true,
-      active: false,
       viewType: "",
-      title: "",
-      // ViewColumn.One. createWebviewPanel overwrites it from showOptions.
-      viewColumn: 1,
       show() {},
-      reveal() {},
-      dispose() {
-        if (disposed) return;
-        disposed = true;
-        view.visible = false;
-        onDidDisposeEmitter.fire();
-      },
       onDidChangeVisibility: new EventEmitter().event,
-      onDidDispose: onDidDisposeEmitter.event,
+      onDidDispose: new EventEmitter().event,
     };
 
     return view;
@@ -394,19 +375,12 @@ function createWindow() {
     return new Disposable(() => {});
   }
 
-  // VS Code always has one editor group, including a window with no tabs:
-  // `tabs` empty, `activeTab` absent, `viewColumn` One, `isActive` true.
-  // CC 2.1.334's activate (`Tve`) returns at once when `all.length > 0`.
-  // An empty list logs "Waiting for VS Code to list the editor groups" and
-  // waits on `onDidChangeTabGroups` for 60s (`eVt` in extension.js), which
-  // is longer than the canary's 20s, so the missing `env.onDidChangeShell`
-  // throw after the wait never surfaces. The events stay silent. Nothing
-  // here opens or closes a tab, and a synthetic change would run the
-  // extension's unlock and ribbon listeners. `all[0]` and `activeTabGroup`
-  // are the same object, which is what one read of `tabGroups` compares.
-  // Empty `tabs` makes `tabs.every(...)` true (`onlyClaudeTabs`). VS Code
-  // reports that too, and the diff-beside path (`nN` / `Z3` / `j5`) bails
-  // when the front tab is absent, which `activeTab: undefined` is.
+  // VS Code always has one editor group, even with no tabs open. CC 2.1.334's
+  // activate awaits a wait (`Tve`) that returns at once when `all` is
+  // non-empty, and otherwise sits 60s on `onDidChangeTabGroups`. The events
+  // stay silent: a synthetic change would run the extension's unlock and
+  // ribbon listeners. `claude-vscode.window.open` looks up `activeTabGroup`
+  // in a Set built from `all`, so both are this one object.
   const editorGroup = {
     isActive: true,
     viewColumn: 1, // ViewColumn.One
@@ -441,11 +415,26 @@ function createWindow() {
     createWebviewPanel(viewType, title, showOptions, _options) {
       const view = createWebviewObject(undefined, { reportLook: false });
       view.viewType = viewType;
-      if (typeof title === "string") view.title = title;
-      // A number, or `{ viewColumn }` (Active is -1, Beside is -2). The picture
-      // panel reads `viewColumn` back and passes it to `reveal`.
+      // Panel-only members, kept off the sidebar WebviewView. CC 2.1.334's
+      // picture panel calls `reveal`, the plan preview calls `reveal` and
+      // `dispose`. Neither panel is shown, so both are no-ops.
+      const onDidDisposeEmitter = new EventEmitter();
+      let disposed = false;
       const column = showOptions && typeof showOptions === "object" ? showOptions.viewColumn : showOptions;
-      if (typeof column === "number") view.viewColumn = column;
+      Object.assign(view, {
+        title: typeof title === "string" ? title : "",
+        active: false,
+        // A number or `{ viewColumn }`; Active is -1, Beside is -2.
+        viewColumn: typeof column === "number" ? column : 1,
+        reveal() {},
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          view.visible = false;
+          onDidDisposeEmitter.fire();
+        },
+        onDidDispose: onDidDisposeEmitter.event,
+      });
       // Do NOT replace activeView — sidebar must remain the primary message conduit.
       // Panels (e.g. plan preview) are secondary; replacing activeView here breaks
       // the sidebar's onDidReceiveMessage routing (e.g. ExitPlanMode responses).

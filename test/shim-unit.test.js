@@ -1271,10 +1271,10 @@ describe("window webview bridge", () => {
     assert.deepEqual(win.state, { focused: true, active: true });
   });
 
-  // VS Code never reports zero editor groups. 2.1.334's activate waits 60s
-  // when `all` is empty, then subscribes to onDidChangeTabGroups. The events
-  // must not fire on subscribe: a synthetic change runs the extension's
-  // unlock and ribbon listeners against this empty group.
+  // VS Code never reports zero editor groups. 2.1.334's activate waits up to
+  // 60s on onDidChangeTabGroups when `all` is empty. The events must not fire
+  // on subscribe: a synthetic change runs the extension's unlock and ribbon
+  // listeners against this empty group.
   it("reports one empty editor group, the same object as the active group", async () => {
     const groups = win.tabGroups;
     assert.equal(win.tabGroups, groups);
@@ -1285,9 +1285,6 @@ describe("window webview bridge", () => {
     assert.equal(group.viewColumn, ViewColumn.One);
     assert.equal(group.activeTab, undefined);
     assert.deepEqual([...group.tabs], []);
-    // `onlyClaudeTabs` is `tabs.every(isClaudePanel)`. Empty is vacuously
-    // true, which is what VS Code reports too; the front tab is still absent.
-    assert.equal(group.tabs.every(() => false), true);
     let tabsFired = 0;
     let groupsFired = 0;
     const tabsSub = groups.onDidChangeTabs(() => { tabsFired += 1; });
@@ -1299,6 +1296,16 @@ describe("window webview bridge", () => {
     assert.equal(await groups.close(group, true), false);
     assert.equal(groups.all.length, 1);
     assert.equal(groups.all[0].tabs.length, 0);
+  });
+
+  it("the sidebar view has no panel-only members", () => {
+    let resolved;
+    win.registerWebviewViewProvider("test.view", { resolveWebviewView(view) { resolved = view; } });
+    win._activateFirstProvider();
+    assert.ok(resolved);
+    assert.equal(resolved.reveal, undefined);
+    assert.equal(resolved.dispose, undefined);
+    assert.equal(resolved.viewColumn, undefined);
   });
 
   it("a picture panel's reveal and dispose do not throw, and dispose fires once", () => {
@@ -2114,6 +2121,8 @@ describe("assembleVscodeModule", () => {
       // A prototype method is not a vscode API.
       assert.equal(typeof vscode.env.toString, "function");
       assert.equal(stderr.filter((line) => line.includes("vscode.env.toString")).length, 0);
+      // A symbol key (coercion, inspect) passes through instead of throwing.
+      assert.equal(`${vscode.env}`, "[object Object]");
     } finally {
       restore();
     }

@@ -21,23 +21,15 @@ function reportMissing(apiName) {
   writeStdout({ type: "log", level: "warn", msg });
 }
 
-// A missing member of a namespace (`env.onDidChangeShell`) does not hit the
-// top-level proxy: the namespace object is present, and the read is
-// `undefined` with no warning. CC 2.1.334 then calls it and activate throws,
-// but only after the editor-group wait. Naming the read here puts the
-// missing member in the log. It is only a warning: an extension that
-// feature-checks an optional API reads it too, and keeps going.
+// A missing member of a namespace (`env.onDidChangeShell`) never reaches the
+// top-level proxy, because the namespace object exists. This names it in the
+// log. It is only a warning: a feature check on an optional API reads it too.
 function guardNamespace(name, obj) {
   if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return obj;
   return new Proxy(obj, {
     get(target, prop, receiver) {
-      if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
-      if (Object.prototype.hasOwnProperty.call(target, prop)) return Reflect.get(target, prop, receiver);
-      if (Object.prototype.hasOwnProperty.call(Object.prototype, prop)) {
-        return Reflect.get(target, prop, receiver);
-      }
-      reportMissing(`vscode.${name}.${prop}`);
-      return undefined;
+      if (typeof prop === "string" && !Reflect.has(target, prop)) reportMissing(`vscode.${name}.${prop}`);
+      return Reflect.get(target, prop, receiver);
     },
   });
 }

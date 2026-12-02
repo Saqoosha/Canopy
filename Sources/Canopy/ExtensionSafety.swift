@@ -67,7 +67,7 @@ enum ExtensionCanary {
     /// reason: an extension that feature-checks an API it can live without logs it too.
     static func startupFailure(stderr: String) -> String? {
         if stderr.contains("Waiting for VS Code to list the editor groups") {
-            return "the extension is waiting for an editor group (window.tabGroups.all is empty), so activation stalls for 60s"
+            return "the extension logged that it is waiting for an editor group and did not become ready"
         }
         return nil
     }
@@ -156,8 +156,7 @@ enum ExtensionCanary {
             }
             let verdict = outcome(stdout: buffer.text, exitStatus: nil)
             if verdict != .undecided { return logged(verdict, stdout: buffer.text, stderr: errBuffer.text) }
-            // Before ready only. A warning while answering `init` shows up as that response's error.
-            if !askedInit, let problem = startupFailure(stderr: errBuffer.text) {
+            if !askedInit, !isReady(stdout: buffer.text), let problem = startupFailure(stderr: errBuffer.text) {
                 return logged(.failed(problem), stdout: buffer.text, stderr: errBuffer.text)
             }
             if !askedInit, isReady(stdout: buffer.text) {

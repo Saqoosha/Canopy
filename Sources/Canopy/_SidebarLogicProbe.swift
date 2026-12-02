@@ -16390,7 +16390,7 @@ enum SidebarLogicProbe {
             // past this check's timeout. The log line is the refusal; other stderr is not.
             record("extension canary: the editor-group wait fails the check, and other stderr does not (2.1.334)",
                    ExtensionCanary.startupFailure(stderr: "info\nWaiting for VS Code to list the editor groups\n")
-                       == "the extension is waiting for an editor group (window.tabGroups.all is empty), so activation stalls for 60s"
+                       == "the extension logged that it is waiting for an editor group and did not become ready"
                        && ExtensionCanary.startupFailure(stderr: "MCP Server running on port 1\n") == nil
                        && ExtensionCanary.startupFailure(stderr: "") == nil)
             // A feature check on an optional API logs the warning and keeps going.
@@ -16409,6 +16409,25 @@ enum SidebarLogicProbe {
                 && (try? "#!/bin/sh\necho 'node is not a valid shim' >&2\nexit 1\n".write(toFile: failingShim, atomically: true, encoding: .utf8)) != nil
             chmod(answering, 0o755)
             chmod(failingShim, 0o755)
+            // `-e` is resolvedNodePath asking for its node; failing it makes the fake used as given.
+            let waiting = shimDir.appendingPathComponent("waiting").path
+            let readyThenWaiting = shimDir.appendingPathComponent("ready-then-waiting").path
+            let line = "echo 'Waiting for VS Code to list the editor groups' >&2"
+            let waitFakes = (try? "#!/bin/sh\n[ \"$1\" = -e ] && exit 1\n\(line)\nexec sleep 30\n"
+                .write(toFile: waiting, atomically: true, encoding: .utf8)) != nil
+                && (try? "#!/bin/sh\n[ \"$1\" = -e ] && exit 1\necho '{\"type\":\"ready\"}'\nsleep 0.3\n\(line)\nexec sleep 30\n"
+                    .write(toFile: readyThenWaiting, atomically: true, encoding: .utf8)) != nil
+            chmod(waiting, 0o755)
+            chmod(readyThenWaiting, 0o755)
+            let extDir = shimDir.appendingPathComponent("ext", isDirectory: true)
+            let waitStart = Date()
+            let waitOutcome = ExtensionCanary.run(extensionDir: extDir, nodePath: waiting, shimPath: "unused", timeout: 10)
+            record("extension canary: a host that logs the editor-group wait is refused before the timeout",
+                   waitFakes && Date().timeIntervalSince(waitStart) < 5
+                       && waitOutcome == .failed("the extension logged that it is waiting for an editor group and did not become ready"))
+            record("extension canary: the editor-group line after ready is not that refusal",
+                   waitFakes && ExtensionCanary.run(extensionDir: extDir, nodePath: readyThenWaiting, shimPath: "unused", timeout: 1)
+                       == .failed("the extension host did not answer init within 1 s"))
             record("extension canary: a shim is replaced by the node it reports",
                    ExtensionCanary.resolvedNodePath(answering) == "/bin/sh")
             record("extension canary: a shim that cannot answer is used as given",
