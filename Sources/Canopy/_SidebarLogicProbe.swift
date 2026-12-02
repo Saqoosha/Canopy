@@ -16393,12 +16393,10 @@ enum SidebarLogicProbe {
                        == "the extension is waiting for an editor group (window.tabGroups.all is empty), so activation stalls for 60s"
                        && ExtensionCanary.startupFailure(stderr: "MCP Server running on port 1\n") == nil
                        && ExtensionCanary.startupFailure(stderr: "") == nil)
-            record("extension canary: an unknown vscode API fails the check and names it",
+            // A feature check on an optional API logs the warning and keeps going.
+            record("extension canary: an unknown vscode API warning alone does not fail the check",
                    ExtensionCanary.startupFailure(
-                       stderr: "[vscode-shim] WARN: Unknown vscode API accessed: vscode.env.onDidChangeShell\nmore")
-                       == "the extension used a vscode API the shim does not implement: vscode.env.onDidChangeShell"
-                       && ExtensionCanary.startupFailure(stderr: "Unknown vscode API accessed: \n")
-                           == "the extension used a vscode API the shim does not implement: an unnamed one")
+                       stderr: "[vscode-shim] WARN: Unknown vscode API accessed: vscode.env.onDidChangeShell\nmore") == nil)
             // A version manager's shim resolves its node from HOME, which the check replaces;
             // the fakes stand in for one that answers and one that cannot.
             let shimDir = FileManager.default.temporaryDirectory

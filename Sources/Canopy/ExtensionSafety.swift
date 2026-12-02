@@ -63,17 +63,13 @@ enum ExtensionCanary {
     /// A reason to refuse the extension before it is `ready`, from the host's stderr.
     /// The editor-group line is logged and then the extension sits for 60s, so a timeout
     /// only says it never became ready and never reaches the `onDidChangeShell` throw
-    /// that follows the wait. An unknown-API warning is the shim naming a member it
-    /// does not have; the extension may catch that and keep going.
+    /// that follows the wait. The shim's `Unknown vscode API accessed:` warning is not a
+    /// reason: an extension that feature-checks an API it can live without logs it too.
     static func startupFailure(stderr: String) -> String? {
         if stderr.contains("Waiting for VS Code to list the editor groups") {
             return "the extension is waiting for an editor group (window.tabGroups.all is empty), so activation stalls for 60s"
         }
-        let marker = "Unknown vscode API accessed: "
-        guard let range = stderr.range(of: marker) else { return nil }
-        let name = stderr[range.upperBound...].prefix { !$0.isNewline }
-        let api = name.isEmpty ? "an unnamed one" : String(name)
-        return "the extension used a vscode API the shim does not implement: \(api)"
+        return nil
     }
 
     /// Runs the shim against `extensionDir` with a scratch HOME, so it touches none of the user's
