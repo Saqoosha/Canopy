@@ -16386,6 +16386,19 @@ enum SidebarLogicProbe {
             record("extension canary: a shim that was ready and exited before answering init fails",
                    ExtensionCanary.outcome(stdout: ready, exitStatus: 0)
                        == .failed("the extension host exited with status 0 before it answered init"))
+            // 2.1.334 logs the wait and only then throws on the missing shell event,
+            // past this check's timeout. The log line is the refusal; other stderr is not.
+            record("extension canary: the editor-group wait fails the check, and other stderr does not (2.1.334)",
+                   ExtensionCanary.startupFailure(stderr: "info\nWaiting for VS Code to list the editor groups\n")
+                       == "the extension is waiting for an editor group (window.tabGroups.all is empty), so activation stalls for 60s"
+                       && ExtensionCanary.startupFailure(stderr: "MCP Server running on port 1\n") == nil
+                       && ExtensionCanary.startupFailure(stderr: "") == nil)
+            record("extension canary: an unknown vscode API fails the check and names it",
+                   ExtensionCanary.startupFailure(
+                       stderr: "[vscode-shim] WARN: Unknown vscode API accessed: vscode.env.onDidChangeShell\nmore")
+                       == "the extension used a vscode API the shim does not implement: vscode.env.onDidChangeShell"
+                       && ExtensionCanary.startupFailure(stderr: "Unknown vscode API accessed: \n")
+                           == "the extension used a vscode API the shim does not implement: an unnamed one")
             // A version manager's shim resolves its node from HOME, which the check replaces;
             // the fakes stand in for one that answers and one that cannot.
             let shimDir = FileManager.default.temporaryDirectory

@@ -41,9 +41,14 @@ function createEnv({ machineIdPath, remoteName, isTelemetryEnabled = true }) {
     fs.writeFileSync(machineIdPath, machineId);
   }
 
-  // Subscribed during activate. Nothing fires it: index.js reads the
-  // settings once at startup, and the shim has no settings-changed channel.
+  // Subscribed during activate. Nothing fires either event: index.js reads
+  // the settings once at startup, and the shim has no settings-changed or
+  // shell-changed channel. CC 2.1.334's activate subscribes to
+  // `onDidChangeShell` (with `onDidChangeConfiguration` and
+  // `onDidChangeWorkspaceFolders`) after the editor-group wait; a missing
+  // function throws and the host exits before `ready`.
   const onDidChangeTelemetryEnabled = new EventEmitter();
+  const onDidChangeShell = new EventEmitter();
 
   return {
     appName: "Visual Studio Code", // extension may branch on this
@@ -56,6 +61,7 @@ function createEnv({ machineIdPath, remoteName, isTelemetryEnabled = true }) {
     remoteName: remoteName || undefined,
     isTelemetryEnabled,
     onDidChangeTelemetryEnabled: onDidChangeTelemetryEnabled.event,
+    onDidChangeShell: onDidChangeShell.event,
     clipboard: {
       readText: () => Promise.resolve(""),
       writeText: () => Promise.resolve(),
