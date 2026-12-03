@@ -247,7 +247,11 @@ enum ImagePreviewScript {
                 wrap = document.createElement('div');
                 wrap.setAttribute('data-canopy-images', '');
                 wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;';
+                // Its margins grow the transcript too; many rows at once pass the threshold.
+                var wc = findScrollAncestor(summary);
+                var wasFollowing = isFollowing(wc);
                 summary.insertAdjacentElement('afterend', wrap);
+                if (wasFollowing) pinToBottom(wc);
             }
             // A row far from both the viewport and the bottom of the transcript
             // (where a following view ends up, even mid-replay) stays lazy, so
@@ -266,17 +270,29 @@ enum ImagePreviewScript {
             }
         }
 
-        function isFollowing(c) {
-            return isFollowingBy(c, 0);
+        // container -> {top, following} as of the last scroll. Growth fires no
+        // scroll event, so this still says "following" after several
+        // thumbnails grow at once, when the distance alone no longer does.
+        // A scrollTop that moved since (a scroll whose event is still
+        // pending) is judged from the distance instead.
+        var followState = new WeakMap();
+        function noteScroll(c) {
+            followState.set(c, { top: c.scrollTop, following: (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD });
         }
+        document.addEventListener('scroll', function(e) {
+            if (followState.has(e.target)) noteScroll(e.target);
+        }, { capture: true, passive: true });
 
-        // Whether the view was within the threshold before `growth` px were added.
-        function isFollowingBy(c, growth) {
-            return !!c && (c.scrollHeight - c.clientHeight - c.scrollTop - growth) < FOLLOW_THRESHOLD;
+        function isFollowing(c) {
+            if (!c) return false;
+            var s = followState.get(c);
+            if (!s || s.top !== c.scrollTop) { noteScroll(c); s = followState.get(c); }
+            return s.following;
         }
 
         function pinToBottom(c) {
             c.scrollTop = c.scrollHeight - c.clientHeight;
+            followState.set(c, { top: c.scrollTop, following: true });
         }
 
         function insertInOrder(wrap, img, index) {
@@ -354,14 +370,10 @@ enum ImagePreviewScript {
             insertInOrder(wrap, img, index);
             img.src = url;
             if (following) pinToBottom(c);
-            // If it sizes later instead, re-pin when the view was following
-            // before that growth.
-            var h0 = img.getBoundingClientRect().height;
+            // If it sizes later instead, re-pin then.
             img.addEventListener('load', function() {
                 var lc = findScrollAncestor(img);
-                if (!lc) return;
-                var growth = img.getBoundingClientRect().height - h0;
-                if (growth > 0 && isFollowingBy(lc, growth)) pinToBottom(lc);
+                if (isFollowing(lc)) pinToBottom(lc);
             }, { once: true });
         }
 
