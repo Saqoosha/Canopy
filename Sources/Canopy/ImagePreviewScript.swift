@@ -270,29 +270,30 @@ enum ImagePreviewScript {
             }
         }
 
-        // container -> {top, following} as of the last scroll. Growth fires no
-        // scroll event, so this still says "following" after several
-        // thumbnails grow at once, when the distance alone no longer does.
-        // A scrollTop that moved since (a scroll whose event is still
-        // pending) is judged from the distance instead.
-        var followState = new WeakMap();
-        function noteScroll(c) {
-            followState.set(c, { top: c.scrollTop, following: (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD });
+        // Lazy thumbnail -> its height when last counted. A lazy image can size
+        // after its insert, with no pin of ours in between; several doing so in
+        // one frame push the view past the threshold together. Their growth
+        // is subtracted before judging the distance.
+        var lazyHeights = new Map();
+        function uncountedLazyGrowth(c) {
+            var growth = 0;
+            lazyHeights.forEach(function(h0, img) {
+                if (!img.isConnected) { lazyHeights.delete(img); return; }
+                if (!c.contains(img)) return;
+                var h = img.getBoundingClientRect().height;
+                growth += h - h0;
+                lazyHeights.set(img, h);
+            });
+            return growth;
         }
-        document.addEventListener('scroll', function(e) {
-            if (followState.has(e.target)) noteScroll(e.target);
-        }, { capture: true, passive: true });
 
         function isFollowing(c) {
-            if (!c) return false;
-            var s = followState.get(c);
-            if (!s || s.top !== c.scrollTop) { noteScroll(c); s = followState.get(c); }
-            return s.following;
+            return !!c &&
+                (c.scrollHeight - c.clientHeight - c.scrollTop - uncountedLazyGrowth(c)) < FOLLOW_THRESHOLD;
         }
 
         function pinToBottom(c) {
             c.scrollTop = c.scrollHeight - c.clientHeight;
-            followState.set(c, { top: c.scrollTop, following: true });
         }
 
         function insertInOrder(wrap, img, index) {
@@ -371,9 +372,11 @@ enum ImagePreviewScript {
             img.src = url;
             if (following) pinToBottom(c);
             // If it sizes later instead, re-pin then.
+            lazyHeights.set(img, img.getBoundingClientRect().height);
             img.addEventListener('load', function() {
                 var lc = findScrollAncestor(img);
                 if (isFollowing(lc)) pinToBottom(lc);
+                lazyHeights.delete(img);
             }, { once: true });
         }
 
