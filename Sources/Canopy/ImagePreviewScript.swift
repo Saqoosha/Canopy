@@ -60,8 +60,8 @@ enum ImagePreviewScript {
         // outside React, so nothing of the extension's re-pins, and the next
         // message finds the view too far up to follow. So each image loads
         // detached, and only then are the bottom check, the insert and the
-        // re-pin done in one synchronous step. Pinning after the growth
-        // instead (on load, or from a ResizeObserver) loses to any script
+        // re-pin done in one synchronous step. Pinning after an attached
+        // image grows (on its load, or from a ResizeObserver) loses to any script
         // that reads the layout first, the extension's included.
         //
         // findScrollAncestor does NOT require scrollHeight > clientHeight
