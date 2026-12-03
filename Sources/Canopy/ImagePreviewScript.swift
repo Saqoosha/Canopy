@@ -35,6 +35,10 @@ enum ImagePreviewScript {
     /// transcript past this without a re-pin stops auto-scroll for good.
     static let followThreshold = 50
 
+    /// Minimum distance (px) from the viewport within which a thumbnail loads
+    /// up front instead of lazily.
+    static let nearBandMinimum = 3000
+
     static let javascript = """
     (function() {
         'use strict';
@@ -241,12 +245,33 @@ enum ImagePreviewScript {
                 wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;';
                 summary.insertAdjacentElement('afterend', wrap);
             }
+            // A fetched image (a mirror replay's canopy-asset URL) far from the
+            // viewport stays lazy, so attaching does not fetch every one. The
+            // band must be wider than the browser's own lazy-load margin
+            // (Chrome: up to 2500px), or a lazy image just outside it loads
+            // while following and breaks the follow. data: URLs load at once
+            // even when lazy (measured in Chrome), so they always load detached.
+            var c = findScrollAncestor(wrap);
+            var near = true;
+            if (c) {
+                var cr = c.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+                var band = Math.max(2 * cr.height, \(nearBandMinimum));
+                near = wr.bottom > cr.top - band && wr.top < cr.bottom + band;
+            }
             for (var j = 0; j < rec.urls.length; j++) {
-                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file);
+                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file, near || rec.urls[j].indexOf('data:') === 0);
             }
         }
 
-        function addThumbnail(wrap, key, index, url, file) {
+        function insertInOrder(wrap, img, index) {
+            var next = null; // keep a multi-image result in its own order
+            for (var n = 0; n < wrap.children.length && !next; n++) {
+                if (Number(wrap.children[n].getAttribute('data-canopy-index')) > index) next = wrap.children[n];
+            }
+            wrap.insertBefore(img, next);
+        }
+
+        function addThumbnail(wrap, key, index, url, file, near) {
             if (failedKeys.has(key) || pendingKeys.has(key)) return;
             for (var i = 0; i < wrap.children.length; i++) {
                 if (wrap.children[i].getAttribute('data-canopy-key') === key) return;
@@ -261,24 +286,25 @@ enum ImagePreviewScript {
             img.style.cssText = 'max-width:280px;max-height:180px;border-radius:6px;'
                 + 'border:1px solid var(--vscode-widget-border, rgba(0,0,0,0.12));'
                 + 'cursor:zoom-in;display:block;';
-            img.addEventListener('load', function() {
-                pendingKeys.delete(key);
-                // React re-rendered the row while this loaded: the rescan
-                // builds a new wrap and comes back here.
-                if (!wrap.isConnected) { scheduleScan(); return; }
-                var c = findScrollAncestor(wrap);
-                var following = !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
-                var next = null; // keep a multi-image result in its own order
-                for (var n = 0; n < wrap.children.length && !next; n++) {
-                    if (Number(wrap.children[n].getAttribute('data-canopy-index')) > index) next = wrap.children[n];
-                }
-                wrap.insertBefore(img, next);
-                if (following) c.scrollTop = c.scrollHeight - c.clientHeight;
-            }, { once: true });
+            if (near) {
+                img.addEventListener('load', function() {
+                    pendingKeys.delete(key);
+                    // React re-rendered the row while this loaded: the rescan
+                    // builds a new wrap and comes back here.
+                    if (!wrap.isConnected) { scheduleScan(); return; }
+                    var c = findScrollAncestor(wrap);
+                    var following = !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
+                    insertInOrder(wrap, img, index);
+                    if (following) c.scrollTop = c.scrollHeight - c.clientHeight;
+                }, { once: true });
+            } else {
+                img.loading = 'lazy';
+            }
             img.addEventListener('error', function() {
                 pendingKeys.delete(key);
                 console.warn('[Canopy ImagePreview] thumbnail failed to load: ' + file);
-                failedKeys.add(key);
+                failedKeys.add(key); // stop the remove -> observer -> re-add retry loop
+                img.remove();
             }, { once: true });
             img.addEventListener('click', function(ev) {
                 ev.stopPropagation();
@@ -300,8 +326,9 @@ enum ImagePreviewScript {
                     openImage(url, file);
                 }
             });
-            pendingKeys.add(key);
             img.src = url;
+            if (near) pendingKeys.add(key);
+            else insertInOrder(wrap, img, index);
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
