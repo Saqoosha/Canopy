@@ -35,9 +35,13 @@ enum ImagePreviewScript {
     /// transcript past this without a re-pin stops auto-scroll for good.
     static let followThreshold = 50
 
-    /// Minimum distance (px) from the viewport within which a thumbnail loads
-    /// up front instead of lazily.
-    static let nearBandMinimum = 3000
+    /// How far (in scroll-container heights) from the viewport a thumbnail
+    /// loads up front instead of lazily. Must exceed WebKit's own lazy-load
+    /// margin, or a lazy image just outside it loads while following and
+    /// breaks the follow: measured about 1 container height in WKWebView on
+    /// macOS 27.2 (loaded at 300 px / not at 480 px above a 400 px scroller,
+    /// 660 / 840 for 800 px). WebKit also defers `data:` URLs when lazy.
+    static let nearBandScreens = 2
 
     static let javascript = """
     (function() {
@@ -245,22 +249,29 @@ enum ImagePreviewScript {
                 wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;';
                 summary.insertAdjacentElement('afterend', wrap);
             }
-            // A fetched image (a mirror replay's canopy-asset URL) far from the
-            // viewport stays lazy, so attaching does not fetch every one. The
-            // band must be wider than the browser's own lazy-load margin
-            // (Chrome: up to 2500px), or a lazy image just outside it loads
-            // while following and breaks the follow. data: URLs load at once
-            // even when lazy (measured in Chrome), so they always load detached.
+            // A row far from both the viewport and the bottom of the transcript
+            // (where a following view ends up, even mid-replay) stays lazy, so
+            // a mirror attach does not fetch every canopy-asset image. The band
+            // is \(nearBandScreens) screens; see nearBandScreens.
             var c = findScrollAncestor(wrap);
             var near = true;
             if (c) {
                 var cr = c.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
-                var band = Math.max(2 * cr.height, \(nearBandMinimum));
-                near = wr.bottom > cr.top - band && wr.top < cr.bottom + band;
+                var band = \(nearBandScreens) * cr.height;
+                var fromEnd = c.scrollHeight - (wr.top - cr.top + c.scrollTop);
+                near = (wr.bottom > cr.top - band && wr.top < cr.bottom + band) || fromEnd < cr.height + band;
             }
             for (var j = 0; j < rec.urls.length; j++) {
-                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file, near || rec.urls[j].indexOf('data:') === 0);
+                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file, near);
             }
+        }
+
+        function isFollowing(c) {
+            return !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
+        }
+
+        function pinToBottom(c) {
+            c.scrollTop = c.scrollHeight - c.clientHeight;
         }
 
         function insertInOrder(wrap, img, index) {
@@ -293,9 +304,9 @@ enum ImagePreviewScript {
                     // builds a new wrap and comes back here.
                     if (!wrap.isConnected) { scheduleScan(); return; }
                     var c = findScrollAncestor(wrap);
-                    var following = !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
+                    var following = isFollowing(c);
                     insertInOrder(wrap, img, index);
-                    if (following) c.scrollTop = c.scrollHeight - c.clientHeight;
+                    if (following) pinToBottom(c);
                 }, { once: true });
             } else {
                 img.loading = 'lazy';
@@ -326,9 +337,18 @@ enum ImagePreviewScript {
                     openImage(url, file);
                 }
             });
+            if (near) {
+                pendingKeys.add(key);
+                img.src = url;
+                return;
+            }
+            // A cached image takes its size at once even when lazy, so check
+            // and re-pin around the insert here too.
+            var c = findScrollAncestor(wrap);
+            var following = isFollowing(c);
+            insertInOrder(wrap, img, index);
             img.src = url;
-            if (near) pendingKeys.add(key);
-            else insertInOrder(wrap, img, index);
+            if (following) pinToBottom(c);
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
