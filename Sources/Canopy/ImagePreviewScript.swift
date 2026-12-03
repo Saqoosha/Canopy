@@ -270,21 +270,30 @@ enum ImagePreviewScript {
             }
         }
 
-        // Lazy thumbnail -> its height when last counted. A lazy image can size
-        // after its insert, with no pin of ours in between; several doing so in
-        // one frame push the view past the threshold together. Their growth
-        // is subtracted before judging the distance.
-        var lazyHeights = new Map();
+        // Wrap holding lazy thumbnails -> {h: its height when last counted,
+        // pending: those not loaded yet}. A lazy image can size after its
+        // insert, with no pin of ours in between; several doing so in one frame
+        // push the view past the threshold together. That growth is subtracted
+        // before judging the distance, per wrap because images on one flex
+        // line grow it only once.
+        var lazyWraps = new Map();
         function uncountedLazyGrowth(c) {
             var growth = 0;
-            lazyHeights.forEach(function(h0, img) {
-                if (!img.isConnected) { lazyHeights.delete(img); return; }
-                if (!c.contains(img)) return;
-                var h = img.getBoundingClientRect().height;
-                growth += h - h0;
-                lazyHeights.set(img, h);
+            lazyWraps.forEach(function(entry, wrap) {
+                if (!wrap.isConnected) { lazyWraps.delete(wrap); return; }
+                if (!c.contains(wrap)) return;
+                var h = wrap.getBoundingClientRect().height;
+                growth += h - entry.h;
+                entry.h = h;
             });
             return growth;
+        }
+
+        function lazySettled(wrap, img) {
+            var entry = lazyWraps.get(wrap);
+            if (!entry) return;
+            entry.pending.delete(img);
+            if (!entry.pending.size) lazyWraps.delete(wrap);
         }
 
         function isFollowing(c) {
@@ -302,6 +311,8 @@ enum ImagePreviewScript {
                 if (Number(wrap.children[n].getAttribute('data-canopy-index')) > index) next = wrap.children[n];
             }
             wrap.insertBefore(img, next);
+            var entry = lazyWraps.get(wrap); // our own insert is not lazy growth
+            if (entry) entry.h = wrap.getBoundingClientRect().height;
         }
 
         function addThumbnail(wrap, key, index, url, file, near) {
@@ -372,12 +383,16 @@ enum ImagePreviewScript {
             img.src = url;
             if (following) pinToBottom(c);
             // If it sizes later instead, re-pin then.
-            lazyHeights.set(img, img.getBoundingClientRect().height);
+            var entry = lazyWraps.get(wrap);
+            if (!entry) lazyWraps.set(wrap, entry = { h: 0, pending: new Set() });
+            entry.h = wrap.getBoundingClientRect().height;
+            entry.pending.add(img);
             img.addEventListener('load', function() {
                 var lc = findScrollAncestor(img);
                 if (isFollowing(lc)) pinToBottom(lc);
-                lazyHeights.delete(img);
+                lazySettled(wrap, img);
             }, { once: true });
+            img.addEventListener('error', function() { lazySettled(wrap, img); }, { once: true });
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
