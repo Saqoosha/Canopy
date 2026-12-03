@@ -29,6 +29,12 @@ import Foundation
 /// doesn't break it. Decoration is idempotent and re-applied by a
 /// MutationObserver if React re-renders a row.
 enum ImagePreviewScript {
+    /// Distance (px) from the bottom within which the CC extension keeps
+    /// following new content: its `Vn` in `on(e) < Vn && !po(e)`, measured
+    /// 50 on 2.1.333. A thumbnail is up to 180 px tall, so one that grows the
+    /// transcript past this without a re-pin stops auto-scroll for good.
+    static let followThreshold = 50
+
     static let javascript = """
     (function() {
         'use strict';
@@ -45,31 +51,22 @@ enum ImagePreviewScript {
         var totalBytes = 0;
         var hasImages = false;
         var scanScheduled = false;
-        var failedKeys = new Set(); // thumbnails whose <img> failed to load — never retried
-        var BOTTOM_THRESHOLD = \(ScrollPreserveScript.bottomThreshold);
-        // container -> scrollTop last set by pinIfWasAtBottom (or its value
-        // at snapshot time, before any pin). Distinguishes "the pin already
-        // moved this" from "the user scrolled since we snapshotted" —
-        // without it, a manual scroll-up during the async image-decode
-        // window would get silently overridden by the deferred pin.
-        var lastPinnedScrollTop = new WeakMap();
+        var failedKeys = new Set(); // thumbnails whose image failed to decode — never retried
+        var pendingKeys = new Set(); // thumbnails decoding, not yet in the DOM
+        var FOLLOW_THRESHOLD = \(followThreshold);
 
-        // Thumbnails are inserted directly into the DOM outside React, and
-        // their real height isn't known until the async `load` event fires.
-        // Neither the CC extension's own auto-scroll (React-driven only) nor
-        // ScrollPreserveScript's ResizeObserver (watches the scroll
-        // container's own clientHeight, not content growth inside it) sees
-        // this height change, so a chat pinned to the bottom silently stops
-        // following once an image lands. Fix: snapshot "was at bottom"
-        // before insertion, then re-pin on load/error once the image's real
-        // size (or its removal, on failure) has changed scrollHeight.
+        // The CC extension auto-scrolls only while the transcript is within
+        // FOLLOW_THRESHOLD of the bottom. A thumbnail lands outside React, so
+        // nothing of the extension's re-pins after it grows the transcript,
+        // and the next message finds the view too far up to follow. So each
+        // image is decoded first and then, in one synchronous step, the
+        // bottom is checked, the image inserted and the view re-pinned:
+        // nothing (the user, the extension's own scrolling) can run between.
         //
-        // Deliberately does NOT require scrollHeight > clientHeight (unlike
-        // ScrollPreserveScript's isScrollable): the container may not be
-        // overflowing yet at snapshot time precisely because this image is
-        // about to be the thing that makes it overflow (e.g. the first
-        // image in a fresh, short session) — overflow-y alone identifies
-        // the right container regardless of its current fill state.
+        // findScrollAncestor does NOT require scrollHeight > clientHeight
+        // (unlike ScrollPreserveScript's isScrollable): the container may not
+        // be overflowing yet precisely because this image is about to make it
+        // overflow (the first image in a short session).
         function warnScrollAncestor(msg, err) {
             try {
                 if (window.console && console.warn) {
@@ -240,64 +237,20 @@ enum ImagePreviewScript {
             if (!wrap || !wrap.hasAttribute('data-canopy-images')) {
                 wrap = document.createElement('div');
                 wrap.setAttribute('data-canopy-images', '');
-                // overflow-anchor:none — without it, the browser's own CSS
-                // scroll anchoring can silently correct scrollTop when an
-                // off-screen (scrolled-past) thumbnail's size resolves,
-                // which pinIfWasAtBottom would then misread as a deliberate
-                // user scroll (via the lastPinnedScrollTop mismatch) and
-                // wrongly skip the pin.
-                wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;overflow-anchor:none;';
+                wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;';
                 summary.insertAdjacentElement('afterend', wrap);
             }
-            // Computed once per tool_result rather than per image: reading
-            // scrollTop fresh for every image in a multi-image result would
-            // let an earlier image's own (still-loading, near-zero-height)
-            // insertion skew the "was at bottom" read for images after it.
-            var container = findScrollAncestor(wrap);
-            var wasAtBottom = !!container &&
-                (container.scrollHeight - container.clientHeight - container.scrollTop) <= BOTTOM_THRESHOLD;
-            // Refresh (not just seed) the baseline whenever we're at bottom,
-            // so a later batch's legitimate pin isn't compared against a
-            // stale scrollTop left over from turns/scrolling in between —
-            // WeakMap keys the long-lived chat container, so a set-once
-            // guard here would freeze the baseline for the rest of the
-            // session after the very first image.
-            if (container && wasAtBottom) {
-                lastPinnedScrollTop.set(container, container.scrollTop);
-            }
             for (var j = 0; j < rec.urls.length; j++) {
-                addThumbnail(wrap, id + ':' + j, rec.urls[j], rec.file, container, wasAtBottom);
+                addThumbnail(wrap, id + ':' + j, rec.urls[j], rec.file);
             }
         }
 
-        function addThumbnail(wrap, key, url, file, container, wasAtBottom) {
-            if (failedKeys.has(key)) return;
+        function addThumbnail(wrap, key, url, file) {
+            if (failedKeys.has(key) || pendingKeys.has(key)) return;
             for (var i = 0; i < wrap.children.length; i++) {
                 if (wrap.children[i].getAttribute('data-canopy-key') === key) return;
             }
-            function pinIfWasAtBottom() {
-                if (!wasAtBottom || !container || !container.isConnected) return;
-                requestAnimationFrame(function() {
-                    requestAnimationFrame(function() {
-                        // Re-check isConnected here too (not just at the top
-                        // of pinIfWasAtBottom): React can unmount the
-                        // container in the two ticks this waits on, same
-                        // race ScrollPreserveScript's pinToBottom guards
-                        // against for the same reason.
-                        if (!container.isConnected) return;
-                        // Base64 images can decode fast enough that this
-                        // still races a manual scroll, so re-check: only
-                        // pin if scrollTop is still where our own last pin
-                        // (or the pre-insertion snapshot) left it. If it
-                        // moved, the user scrolled deliberately — respect it.
-                        if (container.scrollTop !== lastPinnedScrollTop.get(container)) return;
-                        container.scrollTop = container.scrollHeight - container.clientHeight;
-                        lastPinnedScrollTop.set(container, container.scrollTop);
-                    });
-                });
-            }
             var img = document.createElement('img');
-            img.loading = 'lazy';
             img.src = url;
             img.setAttribute('data-canopy-key', key);
             img.alt = file;
@@ -307,13 +260,6 @@ enum ImagePreviewScript {
             img.style.cssText = 'max-width:280px;max-height:180px;border-radius:6px;'
                 + 'border:1px solid var(--vscode-widget-border, rgba(0,0,0,0.12));'
                 + 'cursor:zoom-in;display:block;';
-            img.addEventListener('load', pinIfWasAtBottom);
-            img.addEventListener('error', function() {
-                console.warn('[Canopy ImagePreview] thumbnail failed to load: ' + file);
-                failedKeys.add(key); // stop the remove -> observer -> re-add retry loop
-                img.remove();
-                pinIfWasAtBottom(); // removal also changes scrollHeight
-            });
             img.addEventListener('click', function(ev) {
                 ev.stopPropagation();
                 openImage(url, file);
@@ -334,7 +280,22 @@ enum ImagePreviewScript {
                     openImage(url, file);
                 }
             });
-            wrap.appendChild(img);
+            pendingKeys.add(key);
+            img.decode().then(function() {
+                pendingKeys.delete(key);
+                // React re-rendered the row while this decoded: the rescan
+                // builds a new wrap and comes back here.
+                if (!wrap.isConnected) { scheduleScan(); return; }
+                var container = findScrollAncestor(wrap);
+                var following = !!container &&
+                    (container.scrollHeight - container.clientHeight - container.scrollTop) < FOLLOW_THRESHOLD;
+                wrap.appendChild(img);
+                if (following) container.scrollTop = container.scrollHeight - container.clientHeight;
+            }, function() {
+                pendingKeys.delete(key);
+                console.warn('[Canopy ImagePreview] thumbnail failed to decode: ' + file);
+                failedKeys.add(key);
+            });
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
