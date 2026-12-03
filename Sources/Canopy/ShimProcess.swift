@@ -5233,14 +5233,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// "Open file" link on a settings-parse banner. `CLAUDE.md` is a different
     /// request, `open_memory_file`. The host's `memoryFileOpenRefusal` returns
     /// null for every path in that build, so the extension does not itself
-    /// limit the flag to memory files. Canopy does. After `realpath`, the only
-    /// paths are the session account's `settings.json` (`claudeUserConfigDir`:
-    /// the account dir, else `CLAUDE_CONFIG_DIR`, else `~/.claude`) and
-    /// `<root>/.claude/settings.json` / `settings.local.json` for each root
-    /// from `staysLocalProjectRoots`. A symlink is followed on both sides, so
-    /// a path matches only when it is one of those files, and a `..` is removed
-    /// before that. Any other `staysLocal` path is refused, including a file
-    /// the repository allowlist would have opened.
+    /// limit the flag to memory files. Canopy does: the request's `realpath`
+    /// must be a regular file and one of `staysLocalClaudeFiles`. Any other
+    /// `staysLocal` path is refused, including a file the repository allowlist
+    /// would have opened, and every path in a remote session.
     ///
     /// `staysLocal` false does not look at the path: `repoAllowed` is the
     /// existing allowlist (`isOpenFileAllowed`, or true when the caller is
@@ -5252,29 +5248,25 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         accountConfigDir: String?,
         inheritedConfigDir: String?,
         home: String,
+        isRemote: Bool = false,
         repoAllowed: Bool
     ) -> OpenFileAccess {
         guard staysLocal else { return repoAllowed ? .allow(edit: false) : .refuse }
-        // The banner sends an absolute path. A relative one is refused:
-        // resolving it against a root would open a different file from the
-        // one `handleOpenFile` builds off the working directory.
-        guard filePath.hasPrefix("/"), !filePath.contains("\0") else { return .refuse }
-        let requested = requestedOpenPaths(filePath)
-        guard !staysLocalClaudeFiles(projectRoots: projectRoots, accountConfigDir: accountConfigDir,
-                                      inheritedConfigDir: inheritedConfigDir, home: home)
-            .isDisjoint(with: requested)
+        // The banner sends an absolute path; a relative one is refused.
+        guard !isRemote, filePath.hasPrefix("/"), !filePath.contains("\0"),
+              let requested = realOpenPath(filePath)
+        else { return .refuse }
+        var fileStat = stat()
+        guard lstat(requested, &fileStat) == 0, fileStat.st_mode & S_IFMT == S_IFREG,
+              staysLocalClaudeFiles(projectRoots: projectRoots, accountConfigDir: accountConfigDir,
+                                    inheritedConfigDir: inheritedConfigDir, home: home).contains(requested)
         else { return .refuse }
         return .allow(edit: true)
     }
 
-    /// Symlink-resolved spelling of `path`. `realpath` when every component
-    /// exists; otherwise the parents that exist are resolved and a missing
-    /// tail is kept. `..` is removed lexically first.
-    private static func canonicalOpenPath(_ path: String) -> String {
-        let standardized = URL(fileURLWithPath: path).standardizedFileURL
-        guard let resolved = realpath(standardized.path, nil) else {
-            return standardized.resolvingSymlinksInPath().path
-        }
+    /// `realpath` after removing `..` lexically; nil when the path does not exist.
+    private static func realOpenPath(_ path: String) -> String? {
+        guard let resolved = realpath(URL(fileURLWithPath: path).standardizedFileURL.path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
     }
@@ -5288,23 +5280,20 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         var files: Set<String> = []
         let configDir = claudeUserConfigDir(accountConfigDir: accountConfigDir,
                                              inherited: inheritedConfigDir, home: home)
-        if !configDir.isEmpty {
-            files.insert(canonicalOpenPath(
-                URL(fileURLWithPath: configDir, isDirectory: true).appendingPathComponent("settings.json").path))
+        // The user's own settings.json may be a symlink. A repository's may not: only its `.claude`
+        // folder is resolved, so a committed link to an app or a key matches nothing.
+        if configDir.hasPrefix("/"), let file = realOpenPath(
+            URL(fileURLWithPath: configDir, isDirectory: true).appendingPathComponent("settings.json").path) {
+            files.insert(file)
         }
-        for root in projectRoots where !root.isEmpty {
-            let dir = URL(fileURLWithPath: root, isDirectory: true)
-                .appendingPathComponent(".claude", isDirectory: true)
-            files.insert(canonicalOpenPath(dir.appendingPathComponent("settings.json").path))
-            files.insert(canonicalOpenPath(dir.appendingPathComponent("settings.local.json").path))
+        for root in projectRoots where root.hasPrefix("/") {
+            guard let dir = realOpenPath(URL(fileURLWithPath: root, isDirectory: true)
+                .appendingPathComponent(".claude", isDirectory: true).path) else { continue }
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            files.insert(url.appendingPathComponent("settings.json").path)
+            files.insert(url.appendingPathComponent("settings.local.json").path)
         }
         return files
-    }
-
-    /// Absolute paths only. Anything else is an empty set, which matches nothing.
-    private static func requestedOpenPaths(_ filePath: String) -> Set<String> {
-        guard filePath.hasPrefix("/") else { return [] }
-        return [canonicalOpenPath(filePath)]
     }
 
     /// Whether `handleOpenFile` may open `resolved`; the rule is `GitWorktree.isOpenFileAllowed`
@@ -5427,10 +5416,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             let access = Self.openFileAccess(
                 staysLocal: staysLocal,
                 filePath: filePath,
-                projectRoots: staysLocal ? Self.staysLocalProjectRoots(of: workingDirectory) : [],
+                projectRoots: staysLocal && remoteHost == nil && filePath.hasPrefix("/")
+                    ? Self.staysLocalProjectRoots(of: workingDirectory) : [],
                 accountConfigDir: claudeAccount?.configDir,
                 inheritedConfigDir: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"],
                 home: FileManager.default.homeDirectoryForCurrentUser.path,
+                isRemote: remoteHost != nil,
                 repoAllowed: repoAllowed)
             var editingClaudeFile = false
             switch access {

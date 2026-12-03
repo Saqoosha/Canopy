@@ -17024,8 +17024,6 @@ enum SidebarLogicProbe {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(text.utf8).write(to: url)
             }
-            // String join, not `appendingPathComponent("a/b")`: a slash in one
-            // component is a different name, and newer Foundation encodes it.
             func child(_ base: String, _ relative: String) -> URL {
                 URL(fileURLWithPath: base + "/" + relative)
             }
@@ -17075,12 +17073,13 @@ enum SidebarLogicProbe {
             let roots = [repo.path]
             func access(
                 _ path: String, staysLocal: Bool = true, projectRoots: [String]? = nil,
-                accountDir: String? = nil, inheritedDir: String? = nil, repoAllowed: Bool = false
+                accountDir: String? = nil, inheritedDir: String? = nil, isRemote: Bool = false,
+                repoAllowed: Bool = false
             ) -> ShimProcess.OpenFileAccess {
                 ShimProcess.openFileAccess(
                     staysLocal: staysLocal, filePath: path, projectRoots: projectRoots ?? roots,
                     accountConfigDir: accountDir, inheritedConfigDir: inheritedDir, home: home,
-                    repoAllowed: repoAllowed)
+                    isRemote: isRemote, repoAllowed: repoAllowed)
             }
             let edit = ShimProcess.OpenFileAccess.allow(edit: true)
             let view = ShimProcess.OpenFileAccess.allow(edit: false)
@@ -17159,6 +17158,67 @@ enum SidebarLogicProbe {
             record("open file staysLocal: a directory that is not a git repo does not gain its parent",
                    access(loneSettings.path, projectRoots: loneRoots) == edit
                        && access(parentSettings.path, projectRoots: loneRoots) == refuse)
+            let repo3 = tmp.appendingPathComponent("Repo3", isDirectory: true)
+            let app = tmp.appendingPathComponent("Fake.app", isDirectory: true)
+            try fm.createDirectory(at: app, withIntermediateDirectories: true)
+            try fm.createDirectory(at: child(repo3.path, ".claude"), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: child(repo3.path, ".claude/settings.json"), withDestinationURL: secret)
+            try fm.createSymbolicLink(at: child(repo3.path, ".claude/settings.local.json"), withDestinationURL: app)
+            record("open file staysLocal: a repo settings file that is a symlink opens neither the link nor its target",
+                   access(repo3.path + "/.claude/settings.json", projectRoots: [repo3.path]) == refuse
+                       && access(secret.path, projectRoots: [repo3.path]) == refuse
+                       && access(repo3.path + "/.claude/settings.local.json", projectRoots: [repo3.path]) == refuse
+                       && access(app.path, projectRoots: [repo3.path]) == refuse)
+            let linkedConfig = tmp.appendingPathComponent("linked-config").path
+            let dotfile = outside.appendingPathComponent("claude-settings.json")
+            try write(dotfile, "{}\n")
+            try fm.createDirectory(atPath: linkedConfig, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: child(linkedConfig, "settings.json"), withDestinationURL: dotfile)
+            let dirConfig = tmp.appendingPathComponent("dir-config").path
+            try fm.createDirectory(atPath: dirConfig, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: child(dirConfig, "settings.json"), withDestinationURL: app)
+            record("open file staysLocal: the user's settings.json may link to a file, not to a directory",
+                   access(child(linkedConfig, "settings.json").path, inheritedDir: linkedConfig) == edit
+                       && access(child(dirConfig, "settings.json").path, inheritedDir: dirConfig) == refuse
+                       && access(app.path, inheritedDir: dirConfig) == refuse)
+            record("open file staysLocal: a remote session is refused",
+                   access(projectSettings.path, isRemote: true) == refuse
+                       && access(userSettings.path, isRemote: true) == refuse)
+            let cwdDepth = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL.pathComponents.count - 1
+            let relativeInherited = String(repeating: "../", count: cwdDepth) + String(inherited.dropFirst())
+            record("open file staysLocal: a relative config dir is not resolved against the process cwd",
+                   access(inheritedSettings.path, inheritedDir: relativeInherited) == refuse
+                       && URL(fileURLWithPath: relativeInherited).standardizedFileURL.path == inherited,
+                   "relative=\(relativeInherited)")
+            // handleOpenFile on a shim that was never started, through a mirror on another Mac.
+            do {
+                let loneReadme = lone.appendingPathComponent("README.md")
+                try write(loneReadme, "readme")
+                let openShim = ShimProcess(workingDirectory: lone, resumeIdIsExistingTranscript: false)
+                let viewer = ProbeOpenFileSink()
+                openShim.attachMirror(viewer)
+                func click(_ path: String, staysLocal: Bool, id: String) -> (shown: Bool, answered: Bool) {
+                    let start = (viewer.shown.count, viewer.frames.count)
+                    var request: [String: Any] = ["type": "open_file", "filePath": path]
+                    if staysLocal { request["staysLocal"] = true }
+                    openShim.receiveFromMirror(["type": "request", "requestId": id, "request": request], from: viewer)
+                    let answered = viewer.frames.dropFirst(start.1).contains {
+                        let message = $0["message"] as? [String: Any]
+                        return message?["requestId"] as? String == id
+                            && (message?["response"] as? [String: Any])?["type"] as? String == "open_file_response"
+                    }
+                    return (viewer.shown.count > start.0, answered)
+                }
+                let readmeClick = click(loneReadme.path, staysLocal: false, id: "probe-open-readme")
+                let refused = click(loneReadme.path, staysLocal: true, id: "probe-open-readme-local")
+                record("open file staysLocal (handleOpenFile): a project file opens without the flag and is refused with it",
+                       readmeClick.shown && !refused.shown && refused.answered,
+                       "plain=\(readmeClick) staysLocal=\(refused)")
+                let settingsClick = click(loneSettings.path, staysLocal: true, id: "probe-open-settings")
+                record("open file staysLocal (handleOpenFile): another Mac's click on the project settings file is shown there",
+                       settingsClick.shown, "\(settingsClick)")
+                openShim.detachMirror(viewer)
+            }
         } catch {
             record("open file staysLocal: setup failed", false, "\(error)")
         }
@@ -17347,5 +17407,17 @@ private final class ProbeUISink: MirrorSink {
 private final class ProbeRecordingSink: MirrorSink {
     var frames: [[String: Any]] = []
     func deliver(_ payload: [String: Any]) { frames.append(payload) }
+}
+
+/// Another Mac that takes UI frames; records the titles of `showContent`.
+@MainActor
+private final class ProbeOpenFileSink: MirrorSink {
+    var frames: [[String: Any]] = []
+    var shown: [String] = []
+    var acceptsUI: Bool { true }
+    func deliver(_ payload: [String: Any]) { frames.append(payload) }
+    func deliverUI(_ frame: MirrorUIFrame) {
+        if case .showContent(let title, _, _, _) = frame { shown.append(title) }
+    }
 }
 #endif
