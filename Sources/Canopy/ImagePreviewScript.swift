@@ -267,7 +267,12 @@ enum ImagePreviewScript {
         }
 
         function isFollowing(c) {
-            return !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
+            return isFollowingBy(c, 0);
+        }
+
+        // Whether the view was within the threshold before `growth` px were added.
+        function isFollowingBy(c, growth) {
+            return !!c && (c.scrollHeight - c.clientHeight - c.scrollTop - growth) < FOLLOW_THRESHOLD;
         }
 
         function pinToBottom(c) {
@@ -349,6 +354,15 @@ enum ImagePreviewScript {
             insertInOrder(wrap, img, index);
             img.src = url;
             if (following) pinToBottom(c);
+            // If it sizes later instead, re-pin when the view was following
+            // before that growth.
+            var h0 = img.getBoundingClientRect().height;
+            img.addEventListener('load', function() {
+                var lc = findScrollAncestor(img);
+                if (!lc) return;
+                var growth = img.getBoundingClientRect().height - h0;
+                if (growth > 0 && isFollowingBy(lc, growth)) pinToBottom(lc);
+            }, { once: true });
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
