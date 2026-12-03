@@ -51,17 +51,18 @@ enum ImagePreviewScript {
         var totalBytes = 0;
         var hasImages = false;
         var scanScheduled = false;
-        var failedKeys = new Set(); // thumbnails whose image failed to decode — never retried
-        var pendingKeys = new Set(); // thumbnails decoding, not yet in the DOM
+        var failedKeys = new Set(); // thumbnails whose <img> failed to load — never retried
+        var pendingKeys = new Set(); // thumbnails loading, not yet in the DOM
         var FOLLOW_THRESHOLD = \(followThreshold);
 
         // The CC extension auto-scrolls only while the transcript is within
-        // FOLLOW_THRESHOLD of the bottom. A thumbnail lands outside React, so
-        // nothing of the extension's re-pins after it grows the transcript,
-        // and the next message finds the view too far up to follow. So each
-        // image is decoded first and then, in one synchronous step, the
-        // bottom is checked, the image inserted and the view re-pinned:
-        // nothing (the user, the extension's own scrolling) can run between.
+        // FOLLOW_THRESHOLD of the bottom. A thumbnail grows the transcript
+        // outside React, so nothing of the extension's re-pins, and the next
+        // message finds the view too far up to follow. So each image loads
+        // detached, and only then are the bottom check, the insert and the
+        // re-pin done in one synchronous step. Pinning after the growth
+        // instead (on load, or from a ResizeObserver) loses to any script
+        // that reads the layout first, the extension's included.
         //
         // findScrollAncestor does NOT require scrollHeight > clientHeight
         // (unlike ScrollPreserveScript's isScrollable): the container may not
@@ -241,18 +242,18 @@ enum ImagePreviewScript {
                 summary.insertAdjacentElement('afterend', wrap);
             }
             for (var j = 0; j < rec.urls.length; j++) {
-                addThumbnail(wrap, id + ':' + j, rec.urls[j], rec.file);
+                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file);
             }
         }
 
-        function addThumbnail(wrap, key, url, file) {
+        function addThumbnail(wrap, key, index, url, file) {
             if (failedKeys.has(key) || pendingKeys.has(key)) return;
             for (var i = 0; i < wrap.children.length; i++) {
                 if (wrap.children[i].getAttribute('data-canopy-key') === key) return;
             }
             var img = document.createElement('img');
-            img.src = url;
             img.setAttribute('data-canopy-key', key);
+            img.setAttribute('data-canopy-index', String(index));
             img.alt = file;
             img.tabIndex = 0;
             img.setAttribute('role', 'button');
@@ -260,6 +261,25 @@ enum ImagePreviewScript {
             img.style.cssText = 'max-width:280px;max-height:180px;border-radius:6px;'
                 + 'border:1px solid var(--vscode-widget-border, rgba(0,0,0,0.12));'
                 + 'cursor:zoom-in;display:block;';
+            img.addEventListener('load', function() {
+                pendingKeys.delete(key);
+                // React re-rendered the row while this loaded: the rescan
+                // builds a new wrap and comes back here.
+                if (!wrap.isConnected) { scheduleScan(); return; }
+                var c = findScrollAncestor(wrap);
+                var following = !!c && (c.scrollHeight - c.clientHeight - c.scrollTop) < FOLLOW_THRESHOLD;
+                var next = null; // keep a multi-image result in its own order
+                for (var n = 0; n < wrap.children.length && !next; n++) {
+                    if (Number(wrap.children[n].getAttribute('data-canopy-index')) > index) next = wrap.children[n];
+                }
+                wrap.insertBefore(img, next);
+                if (following) c.scrollTop = c.scrollHeight - c.clientHeight;
+            }, { once: true });
+            img.addEventListener('error', function() {
+                pendingKeys.delete(key);
+                console.warn('[Canopy ImagePreview] thumbnail failed to load: ' + file);
+                failedKeys.add(key);
+            }, { once: true });
             img.addEventListener('click', function(ev) {
                 ev.stopPropagation();
                 openImage(url, file);
@@ -281,21 +301,7 @@ enum ImagePreviewScript {
                 }
             });
             pendingKeys.add(key);
-            img.decode().then(function() {
-                pendingKeys.delete(key);
-                // React re-rendered the row while this decoded: the rescan
-                // builds a new wrap and comes back here.
-                if (!wrap.isConnected) { scheduleScan(); return; }
-                var container = findScrollAncestor(wrap);
-                var following = !!container &&
-                    (container.scrollHeight - container.clientHeight - container.scrollTop) < FOLLOW_THRESHOLD;
-                wrap.appendChild(img);
-                if (following) container.scrollTop = container.scrollHeight - container.clientHeight;
-            }, function() {
-                pendingKeys.delete(key);
-                console.warn('[Canopy ImagePreview] thumbnail failed to decode: ' + file);
-                failedKeys.add(key);
-            });
+            img.src = url;
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
