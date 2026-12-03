@@ -17008,6 +17008,161 @@ enum SidebarLogicProbe {
             record("user settings file: setup failed", false, "\(error)")
         }
 
+        // open_file staysLocal (CC 2.1.335's broken-settings "Open file" link).
+        do {
+            let fm = FileManager.default
+            let tmp = fm.temporaryDirectory.appendingPathComponent("canopy-stays-local-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: tmp) }
+            let home = tmp.appendingPathComponent("home").path
+            let account = tmp.appendingPathComponent("acct").path
+            let inherited = tmp.appendingPathComponent("inherited").path
+            let repo = tmp.appendingPathComponent("Repo", isDirectory: true)
+            let sub = repo.appendingPathComponent("sub", isDirectory: true)
+            let outside = tmp.appendingPathComponent("outside", isDirectory: true)
+            let lone = tmp.appendingPathComponent("lone", isDirectory: true)
+            func write(_ url: URL, _ text: String = "x") throws {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url)
+            }
+            // String join, not `appendingPathComponent("a/b")`: a slash in one
+            // component is a different name, and newer Foundation encodes it.
+            func child(_ base: String, _ relative: String) -> URL {
+                URL(fileURLWithPath: base + "/" + relative)
+            }
+            let userSettings = child(home, ".claude/settings.json")
+            let accountSettings = child(account, "settings.json")
+            let inheritedSettings = child(inherited, "settings.json")
+            let projectSettings = child(repo.path, ".claude/settings.json")
+            let projectLocal = child(repo.path, ".claude/settings.local.json")
+            let readme = repo.appendingPathComponent("README.md")
+            let subSettings = child(sub.path, ".claude/settings.json")
+            let nestedSettings = child(repo.path, "nested/.claude/settings.json")
+            let parentSettings = child(tmp.path, ".claude/settings.json")
+            let secret = outside.appendingPathComponent("secret")
+            let loneSettings = child(lone.path, ".claude/settings.json")
+            try write(userSettings, "{}\n")
+            try write(child(home, ".claude/CLAUDE.md"), "# m\n")
+            try write(child(home, ".claude/settings.local.json"))
+            try write(child(home, ".claude/projects/x/settings.json"))
+            try write(accountSettings)
+            try write(inheritedSettings)
+            try write(projectSettings, "{}\n")
+            try write(projectLocal)
+            try write(projectSettings.appendingPathExtension("bak"))
+            try write(repo.appendingPathComponent("CLAUDE.md"))
+            try write(readme, "readme")
+            try write(subSettings)
+            try write(nestedSettings)
+            try write(parentSettings)
+            try write(secret, "secret")
+            try write(loneSettings)
+            let repo2 = tmp.appendingPathComponent("Repo2", isDirectory: true)
+            try fm.createDirectory(at: repo2, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: repo2.appendingPathComponent(".claude"), withDestinationURL: outside)
+            try write(outside.appendingPathComponent("settings.json"), "{}\n")
+            let linkRepo = tmp.appendingPathComponent("link-repo")
+            try fm.createSymbolicLink(at: linkRepo, withDestinationURL: repo)
+            func git(_ dir: URL, _ args: [String]) {
+                let git = Process()
+                git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                git.arguments = ["-C", dir.path, "-c", "protocol.file.allow=always"] + args
+                git.standardOutput = FileHandle.nullDevice
+                git.standardError = FileHandle.nullDevice
+                try? git.run()
+                git.waitUntilExit()
+            }
+            git(repo, ["init", "-q"])
+            let roots = [repo.path]
+            func access(
+                _ path: String, staysLocal: Bool = true, projectRoots: [String]? = nil,
+                accountDir: String? = nil, inheritedDir: String? = nil, repoAllowed: Bool = false
+            ) -> ShimProcess.OpenFileAccess {
+                ShimProcess.openFileAccess(
+                    staysLocal: staysLocal, filePath: path, projectRoots: projectRoots ?? roots,
+                    accountConfigDir: accountDir, inheritedConfigDir: inheritedDir, home: home,
+                    repoAllowed: repoAllowed)
+            }
+            let edit = ShimProcess.OpenFileAccess.allow(edit: true)
+            let view = ShimProcess.OpenFileAccess.allow(edit: false)
+            let refuse = ShimProcess.OpenFileAccess.refuse
+            record("open file staysLocal: without the flag a user settings path stays on the repo allowlist",
+                   access(userSettings.path, staysLocal: false, repoAllowed: false) == refuse
+                       && access(userSettings.path, staysLocal: false, repoAllowed: true) == view)
+            record("open file staysLocal: without the flag a repo source file stays on the repo allowlist",
+                   access(readme.path, staysLocal: false, repoAllowed: true) == view
+                       && access(readme.path, staysLocal: false, repoAllowed: false) == refuse)
+            record("open file staysLocal: the session account's settings.json is editable, and the inherited dir is not",
+                   access(accountSettings.path, accountDir: account, inheritedDir: inherited) == edit
+                       && access(inheritedSettings.path, accountDir: account, inheritedDir: inherited) == refuse
+                       && access(userSettings.path, accountDir: account, inheritedDir: inherited) == refuse)
+            record("open file staysLocal: inherited CLAUDE_CONFIG_DIR when the session has no account",
+                   access(inheritedSettings.path, inheritedDir: inherited) == edit
+                       && access(userSettings.path, inheritedDir: inherited) == refuse)
+            record("open file staysLocal: empty account and empty inherited fall through to ~/.claude/settings.json",
+                   access(userSettings.path, accountDir: "", inheritedDir: "") == edit
+                       && access(accountSettings.path, accountDir: "", inheritedDir: "") == refuse)
+            record("open file staysLocal: a whitespace inherited dir is not treated as ~/.claude",
+                   access(userSettings.path, inheritedDir: "  ") == refuse)
+            record("open file staysLocal: repo .claude/settings.json and settings.local.json are editable",
+                   access(projectSettings.path) == edit && access(projectLocal.path) == edit)
+            record("open file staysLocal: a repo source file is refused even when the repo allowlist would open it",
+                   access(readme.path, repoAllowed: true) == refuse && access(readme.path, repoAllowed: false) == refuse
+                       && GitWorktree.isOpenFileAllowed(path: readme.path, workingDirectory: repo.path,
+                                                        checkouts: .empty))
+            record("open file staysLocal: user settings.json is editable even when the repo allowlist blocks it",
+                   access(userSettings.path) == edit
+                       && !GitWorktree.isOpenFileAllowed(path: userSettings.path, workingDirectory: repo.path,
+                                                         checkouts: .empty))
+            record("open file staysLocal: .. that leaves .claude is refused",
+                   access(repo.path + "/.claude/nope/../../README.md") == refuse
+                       && access(repo.path + "/.claude/nope/../../../outside/secret") == refuse)
+            record("open file staysLocal: .. that lands on the settings file is that file",
+                   access(repo.path + "/.claude/nope/../settings.json") == edit)
+            record("open file staysLocal: a name that only shares the settings.json prefix is refused",
+                   access(projectSettings.appendingPathExtension("bak").path) == refuse)
+            record("open file staysLocal: .claude-evil/settings.json is refused",
+                   access(repo.path + "/.claude-evil/settings.json") == refuse)
+            record("open file staysLocal: a nested .claude and the directory above the repo are refused",
+                   access(nestedSettings.path) == refuse && access(parentSettings.path) == refuse)
+            record("open file staysLocal: user settings.local.json, user CLAUDE.md and repo CLAUDE.md are refused",
+                   access(child(home, ".claude/settings.local.json").path) == refuse
+                       && access(child(home, ".claude/CLAUDE.md").path) == refuse
+                       && access(repo.appendingPathComponent("CLAUDE.md").path) == refuse)
+            record("open file staysLocal: a settings.json buried in the config dir is refused",
+                   access(child(home, ".claude/projects/x/settings.json").path) == refuse)
+            record("open file staysLocal: a NUL in the path is refused",
+                   access(projectSettings.path + "\0") == refuse)
+            let linkSettings = child(repo.path, ".claude/settings-link")
+            try fm.createSymbolicLink(at: linkSettings, withDestinationURL: projectSettings)
+            record("open file staysLocal: a symlink that resolves to the settings file is that file",
+                   access(linkSettings.path) == edit)
+            let leak = child(repo.path, ".claude/leak")
+            try fm.createSymbolicLink(at: leak, withDestinationURL: secret)
+            record("open file staysLocal: a symlink to a file that is not a settings file is refused",
+                   access(leak.path) == refuse)
+            record("open file staysLocal: a symlinked .claude allows its settings.json and not its neighbour",
+                   access(repo2.path + "/.claude/settings.json", projectRoots: [repo2.path]) == edit
+                       && access(repo2.path + "/.claude/secret", projectRoots: [repo2.path]) == refuse
+                       && access(secret.path, projectRoots: [repo2.path]) == refuse)
+            record("open file staysLocal: the real path matches a project root that is itself a symlink",
+                   access(projectSettings.path, projectRoots: [linkRepo.path]) == edit
+                       && access(readme.path, projectRoots: [linkRepo.path]) == refuse)
+            record("open file staysLocal: a relative path is refused",
+                   access(".claude/settings.json") == refuse && access("../outside/secret") == refuse)
+            let fromSub = ShimProcess.staysLocalProjectRoots(of: sub)
+            record("open file staysLocal: a subfolder session can edit the git top level's settings and its own",
+                   access(projectSettings.path, projectRoots: fromSub) == edit
+                       && access(subSettings.path, projectRoots: fromSub) == edit
+                       && access(parentSettings.path, projectRoots: fromSub) == refuse,
+                   "roots=\(fromSub)")
+            let loneRoots = ShimProcess.staysLocalProjectRoots(of: lone)
+            record("open file staysLocal: a directory that is not a git repo does not gain its parent",
+                   access(loneSettings.path, projectRoots: loneRoots) == edit
+                       && access(parentSettings.path, projectRoots: loneRoots) == refuse)
+        } catch {
+            record("open file staysLocal: setup failed", false, "\(error)")
+        }
+
         // applyModelSelection / localSettingsPairs: model on the CLI's env, effort in settings.json.
         do {
             let marker = ShimProcess.assignedModelMarkerKey

@@ -5207,6 +5207,106 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return lstat(path, &fileStat) == 0 && fileStat.st_mode & S_IFMT == S_IFREG
     }
 
+    /// What `handleOpenFile` may do with one path.
+    ///
+    /// `edit` is the user's editor (the same route as `open_user_settings_file`).
+    /// `false` is the ordinary open: ContentViewer, or whatever `openExternal` already asked for.
+    enum OpenFileAccess: Equatable {
+        case allow(edit: Bool)
+        case refuse
+    }
+
+    /// The working directory, plus its git top level when that is a different folder.
+    /// A session opened in a subfolder still has its project settings at the repository root.
+    static func staysLocalProjectRoots(of workingDirectory: URL) -> [String] {
+        var roots = [workingDirectory.path]
+        if let top = GitWorktree.topLevel(of: workingDirectory)?.path, !roots.contains(top) {
+            roots.append(top)
+        }
+        return roots
+    }
+
+    /// `open_file` with `staysLocal: true` (CC 2.1.335).
+    ///
+    /// Measured on the 2.1.335 bundle: the webview sets the flag only in
+    /// `openLocalFile`, and the only caller is `openBrokenSettingsFile` — the
+    /// "Open file" link on a settings-parse banner. `CLAUDE.md` is a different
+    /// request, `open_memory_file`. The host's `memoryFileOpenRefusal` returns
+    /// null for every path in that build, so the extension does not itself
+    /// limit the flag to memory files. Canopy does. After `realpath`, the only
+    /// paths are the session account's `settings.json` (`claudeUserConfigDir`:
+    /// the account dir, else `CLAUDE_CONFIG_DIR`, else `~/.claude`) and
+    /// `<root>/.claude/settings.json` / `settings.local.json` for each root
+    /// from `staysLocalProjectRoots`. A symlink is followed on both sides, so
+    /// a path matches only when it is one of those files, and a `..` is removed
+    /// before that. Any other `staysLocal` path is refused, including a file
+    /// the repository allowlist would have opened.
+    ///
+    /// `staysLocal` false does not look at the path: `repoAllowed` is the
+    /// existing allowlist (`isOpenFileAllowed`, or true when the caller is
+    /// `handleOpenUserSettingsFile` and computed the path itself).
+    static func openFileAccess(
+        staysLocal: Bool,
+        filePath: String,
+        projectRoots: [String],
+        accountConfigDir: String?,
+        inheritedConfigDir: String?,
+        home: String,
+        repoAllowed: Bool
+    ) -> OpenFileAccess {
+        guard staysLocal else { return repoAllowed ? .allow(edit: false) : .refuse }
+        // The banner sends an absolute path. A relative one is refused:
+        // resolving it against a root would open a different file from the
+        // one `handleOpenFile` builds off the working directory.
+        guard filePath.hasPrefix("/"), !filePath.contains("\0") else { return .refuse }
+        let requested = requestedOpenPaths(filePath)
+        guard !staysLocalClaudeFiles(projectRoots: projectRoots, accountConfigDir: accountConfigDir,
+                                      inheritedConfigDir: inheritedConfigDir, home: home)
+            .isDisjoint(with: requested)
+        else { return .refuse }
+        return .allow(edit: true)
+    }
+
+    /// Symlink-resolved spelling of `path`. `realpath` when every component
+    /// exists; otherwise the parents that exist are resolved and a missing
+    /// tail is kept. `..` is removed lexically first.
+    private static func canonicalOpenPath(_ path: String) -> String {
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL
+        guard let resolved = realpath(standardized.path, nil) else {
+            return standardized.resolvingSymlinksInPath().path
+        }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    private static func staysLocalClaudeFiles(
+        projectRoots: [String],
+        accountConfigDir: String?,
+        inheritedConfigDir: String?,
+        home: String
+    ) -> Set<String> {
+        var files: Set<String> = []
+        let configDir = claudeUserConfigDir(accountConfigDir: accountConfigDir,
+                                             inherited: inheritedConfigDir, home: home)
+        if !configDir.isEmpty {
+            files.insert(canonicalOpenPath(
+                URL(fileURLWithPath: configDir, isDirectory: true).appendingPathComponent("settings.json").path))
+        }
+        for root in projectRoots where !root.isEmpty {
+            let dir = URL(fileURLWithPath: root, isDirectory: true)
+                .appendingPathComponent(".claude", isDirectory: true)
+            files.insert(canonicalOpenPath(dir.appendingPathComponent("settings.json").path))
+            files.insert(canonicalOpenPath(dir.appendingPathComponent("settings.local.json").path))
+        }
+        return files
+    }
+
+    /// Absolute paths only. Anything else is an empty set, which matches nothing.
+    private static func requestedOpenPaths(_ filePath: String) -> Set<String> {
+        guard filePath.hasPrefix("/") else { return [] }
+        return [canonicalOpenPath(filePath)]
+    }
+
     /// Whether `handleOpenFile` may open `resolved`; the rule is `GitWorktree.isOpenFileAllowed`
     /// (git only on a miss, and only in the working directory), then, for a local session,
     /// `isClaudeTempFileAllowed` for the working directory and every checkout of its repository
@@ -5259,6 +5359,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return file
     }
 
+    /// True when this request belongs to a mirror client that is not this Mac.
+    /// That click must not open a file on the host's screen.
+    private func clickIsOnAnotherMachine(_ requestId: String?) -> Bool {
+        guard let requestId, case .mirror(let key)? = requestOwners[requestId] else { return false }
+        return mirrors[key]?.sink?.isLocalClient != true
+    }
+
     /// The held-message notice's link. Handled here, like `open_file`, so a mirror's click lands on the
     /// Mac that clicked (`show_document` has no request id). The path is computed here, never taken from
     /// the webview. A click on this Mac opens the default editor (the notice asks for an edit; ContentViewer
@@ -5269,10 +5376,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             inherited: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"],
             home: FileManager.default.homeDirectoryForCurrentUser.path)
         let file = Self.ensureClaudeUserSettingsFile(in: dir)
-        var clickedElsewhere = false
-        if let requestId, case .mirror(let key)? = requestOwners[requestId], mirrors[key]?.sink?.isLocalClient != true {
-            clickedElsewhere = true
-        }
+        let clickedElsewhere = clickIsOnAnotherMachine(requestId)
         logger.notice("open_user_settings_file: \(file.path, privacy: .public) remote=\(clickedElsewhere, privacy: .public)")
         handleOpenFile(
             ["filePath": file.path, "openExternal": !clickedElsewhere],
@@ -5284,6 +5388,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// Handle open_file request from webview. By default shows the file in ContentViewer
     /// instead of forwarding to extension (which triggers file:// navigation → WebContent crash).
     /// When `openExternal` is true (Cmd-click, or the settings link on this Mac), opens in the macOS default app.
+    /// `staysLocal: true` is the broken-settings "Open file" link; `openFileAccess` decides it.
     ///
     /// `responseType` and `enforcingAllowlist: false` are for `handleOpenUserSettingsFile` only.
     private func handleOpenFile(
@@ -5293,7 +5398,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         enforcingAllowlist: Bool = true
     ) {
         let location = request["location"] as? [String: Any]
-        let openExternal = request["openExternal"] as? Bool == true
+        var openExternal = request["openExternal"] as? Bool == true
 
         // Extract file path: CC extension sends filePath at top level of the request,
         // location sub-dict may contain uri/line/col for positioning.
@@ -5314,20 +5419,35 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             } else {
                 url = workingDirectory.appendingPathComponent(filePath)
             }
-            // Resolve symlinks and, unless told not to, ensure the file is in this session's repository
+            // Resolve symlinks and, unless told not to, ensure the file is in this session's repository.
+            // `staysLocal` is judged on the raw path: `openFileAccess` resolves `..` and symlinks itself.
             let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
-            if enforcingAllowlist {
-                guard isOpenFileAllowed(resolved) else {
-                    logger.warning("handleOpenFile: path traversal blocked: \(resolved.path, privacy: .public)")
-                    if let requestId {
-                        sendToWebView([
-                            "type": "response",
-                            "requestId": requestId,
-                            "response": ["type": responseType] as [String: Any],
-                        ] as [String: Any])
-                    }
-                    return
+            let staysLocal = request["staysLocal"] as? Bool == true
+            let repoAllowed = !staysLocal && (!enforcingAllowlist || isOpenFileAllowed(resolved))
+            let access = Self.openFileAccess(
+                staysLocal: staysLocal,
+                filePath: filePath,
+                projectRoots: staysLocal ? Self.staysLocalProjectRoots(of: workingDirectory) : [],
+                accountConfigDir: claudeAccount?.configDir,
+                inheritedConfigDir: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"],
+                home: FileManager.default.homeDirectoryForCurrentUser.path,
+                repoAllowed: repoAllowed)
+            var editingClaudeFile = false
+            switch access {
+            case .refuse:
+                let reason = staysLocal ? "staysLocal refused" : "path traversal blocked"
+                logger.warning("handleOpenFile: \(reason, privacy: .public): \(resolved.path, privacy: .public)")
+                if let requestId {
+                    sendToWebView([
+                        "type": "response",
+                        "requestId": requestId,
+                        "response": ["type": responseType] as [String: Any],
+                    ] as [String: Any])
                 }
+                return
+            case .allow(let edit):
+                editingClaudeFile = edit
+                if edit, !clickIsOnAnotherMachine(requestId) { openExternal = true }
             }
             if FileManager.default.fileExists(atPath: resolved.path) {
                 // The daemon has no ContentViewer of its own: a text file goes to the Mac that asked.
@@ -5367,7 +5487,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     return
                 }
                 if openExternal {
-                    logger.info("handleOpenFile: opening externally (Cmd-click): \(resolved.path, privacy: .public)")
+                    let why = editingClaudeFile ? "staysLocal" : "Cmd-click"
+                    logger.info("handleOpenFile: opening externally (\(why, privacy: .public)): \(resolved.path, privacy: .public)")
                     if !NSWorkspace.shared.open(resolved) {
                         logger.warning("handleOpenFile: NSWorkspace failed to open: \(resolved.path, privacy: .public)")
                     }
