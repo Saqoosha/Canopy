@@ -29,6 +29,20 @@ import Foundation
 /// doesn't break it. Decoration is idempotent and re-applied by a
 /// MutationObserver if React re-renders a row.
 enum ImagePreviewScript {
+    /// Distance (px) from the bottom within which the CC extension keeps
+    /// following new content: its `Vn` in `on(e) < Vn && !po(e)`, measured
+    /// 50 on 2.1.333. A thumbnail is up to 180 px tall, so one that grows the
+    /// transcript past this without a re-pin stops auto-scroll for good.
+    static let followThreshold = 50
+
+    /// How far (in scroll-container heights) from the viewport a thumbnail
+    /// loads up front instead of lazily. Must exceed WebKit's own lazy-load
+    /// margin, or a lazy image just outside it loads while following and
+    /// breaks the follow: measured about 1 container height in WKWebView on
+    /// macOS 27.2 (loaded at 300 px / not at 480 px above a 400 px scroller,
+    /// 660 / 840 for 800 px). WebKit also defers `data:` URLs when lazy.
+    static let nearBandScreens = 2
+
     static let javascript = """
     (function() {
         'use strict';
@@ -46,30 +60,22 @@ enum ImagePreviewScript {
         var hasImages = false;
         var scanScheduled = false;
         var failedKeys = new Set(); // thumbnails whose <img> failed to load — never retried
-        var BOTTOM_THRESHOLD = \(ScrollPreserveScript.bottomThreshold);
-        // container -> scrollTop last set by pinIfWasAtBottom (or its value
-        // at snapshot time, before any pin). Distinguishes "the pin already
-        // moved this" from "the user scrolled since we snapshotted" —
-        // without it, a manual scroll-up during the async image-decode
-        // window would get silently overridden by the deferred pin.
-        var lastPinnedScrollTop = new WeakMap();
+        var pendingKeys = new Set(); // thumbnails loading, not yet in the DOM
+        var FOLLOW_THRESHOLD = \(followThreshold);
 
-        // Thumbnails are inserted directly into the DOM outside React, and
-        // their real height isn't known until the async `load` event fires.
-        // Neither the CC extension's own auto-scroll (React-driven only) nor
-        // ScrollPreserveScript's ResizeObserver (watches the scroll
-        // container's own clientHeight, not content growth inside it) sees
-        // this height change, so a chat pinned to the bottom silently stops
-        // following once an image lands. Fix: snapshot "was at bottom"
-        // before insertion, then re-pin on load/error once the image's real
-        // size (or its removal, on failure) has changed scrollHeight.
+        // The CC extension auto-scrolls only while the transcript is within
+        // FOLLOW_THRESHOLD of the bottom. A thumbnail grows the transcript
+        // outside React, so nothing of the extension's re-pins, and the next
+        // message finds the view too far up to follow. So each image loads
+        // detached, and only then are the bottom check, the insert and the
+        // re-pin done in one synchronous step. Pinning after an attached
+        // image grows (on its load, or from a ResizeObserver) loses to any script
+        // that reads the layout first, the extension's included.
         //
-        // Deliberately does NOT require scrollHeight > clientHeight (unlike
-        // ScrollPreserveScript's isScrollable): the container may not be
-        // overflowing yet at snapshot time precisely because this image is
-        // about to be the thing that makes it overflow (e.g. the first
-        // image in a fresh, short session) — overflow-y alone identifies
-        // the right container regardless of its current fill state.
+        // findScrollAncestor does NOT require scrollHeight > clientHeight
+        // (unlike ScrollPreserveScript's isScrollable): the container may not
+        // be overflowing yet precisely because this image is about to make it
+        // overflow (the first image in a short session).
         function warnScrollAncestor(msg, err) {
             try {
                 if (window.console && console.warn) {
@@ -240,66 +246,83 @@ enum ImagePreviewScript {
             if (!wrap || !wrap.hasAttribute('data-canopy-images')) {
                 wrap = document.createElement('div');
                 wrap.setAttribute('data-canopy-images', '');
-                // overflow-anchor:none — without it, the browser's own CSS
-                // scroll anchoring can silently correct scrollTop when an
-                // off-screen (scrolled-past) thumbnail's size resolves,
-                // which pinIfWasAtBottom would then misread as a deliberate
-                // user scroll (via the lastPinnedScrollTop mismatch) and
-                // wrongly skip the pin.
-                wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;overflow-anchor:none;';
+                wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px 22px;';
+                // Its margins grow the transcript too; many rows at once pass the threshold.
+                var wc = findScrollAncestor(summary);
+                var wasFollowing = isFollowing(wc);
                 summary.insertAdjacentElement('afterend', wrap);
+                if (wasFollowing) pinToBottom(wc);
             }
-            // Computed once per tool_result rather than per image: reading
-            // scrollTop fresh for every image in a multi-image result would
-            // let an earlier image's own (still-loading, near-zero-height)
-            // insertion skew the "was at bottom" read for images after it.
-            var container = findScrollAncestor(wrap);
-            var wasAtBottom = !!container &&
-                (container.scrollHeight - container.clientHeight - container.scrollTop) <= BOTTOM_THRESHOLD;
-            // Refresh (not just seed) the baseline whenever we're at bottom,
-            // so a later batch's legitimate pin isn't compared against a
-            // stale scrollTop left over from turns/scrolling in between —
-            // WeakMap keys the long-lived chat container, so a set-once
-            // guard here would freeze the baseline for the rest of the
-            // session after the very first image.
-            if (container && wasAtBottom) {
-                lastPinnedScrollTop.set(container, container.scrollTop);
+            // A row far from both the viewport and the bottom of the transcript
+            // (where a following view ends up, even mid-replay) stays lazy, so
+            // a mirror attach does not fetch every canopy-asset image. The band
+            // is \(nearBandScreens) screens; see nearBandScreens.
+            var c = findScrollAncestor(wrap);
+            var near = true;
+            if (c) {
+                var cr = c.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+                var band = \(nearBandScreens) * cr.height;
+                var fromEnd = c.scrollHeight - (wr.top - cr.top + c.scrollTop);
+                near = (wr.bottom > cr.top - band && wr.top < cr.bottom + band) || fromEnd < cr.height + band;
             }
             for (var j = 0; j < rec.urls.length; j++) {
-                addThumbnail(wrap, id + ':' + j, rec.urls[j], rec.file, container, wasAtBottom);
+                addThumbnail(wrap, id + ':' + j, j, rec.urls[j], rec.file, near);
             }
         }
 
-        function addThumbnail(wrap, key, url, file, container, wasAtBottom) {
-            if (failedKeys.has(key)) return;
+        // Wrap holding lazy thumbnails -> {h: its height when last counted,
+        // pending: those not loaded yet}. A lazy image can size after its
+        // insert, with no pin of ours in between; several doing so in one frame
+        // push the view past the threshold together. That growth is subtracted
+        // before judging the distance, per wrap because images on one flex
+        // line grow it only once.
+        var lazyWraps = new Map();
+        function uncountedLazyGrowth(c) {
+            var growth = 0;
+            lazyWraps.forEach(function(entry, wrap) {
+                if (!wrap.isConnected) { lazyWraps.delete(wrap); return; }
+                if (!c.contains(wrap)) return;
+                var h = wrap.getBoundingClientRect().height;
+                growth += h - entry.h;
+                entry.h = h;
+            });
+            return growth;
+        }
+
+        function lazySettled(wrap, img) {
+            var entry = lazyWraps.get(wrap);
+            if (!entry) return;
+            entry.pending.delete(img);
+            if (!entry.pending.size) lazyWraps.delete(wrap);
+        }
+
+        function isFollowing(c) {
+            return !!c &&
+                (c.scrollHeight - c.clientHeight - c.scrollTop - uncountedLazyGrowth(c)) < FOLLOW_THRESHOLD;
+        }
+
+        function pinToBottom(c) {
+            c.scrollTop = c.scrollHeight - c.clientHeight;
+        }
+
+        function insertInOrder(wrap, img, index) {
+            var next = null; // keep a multi-image result in its own order
+            for (var n = 0; n < wrap.children.length && !next; n++) {
+                if (Number(wrap.children[n].getAttribute('data-canopy-index')) > index) next = wrap.children[n];
+            }
+            wrap.insertBefore(img, next);
+            var entry = lazyWraps.get(wrap); // our own insert is not lazy growth
+            if (entry) entry.h = wrap.getBoundingClientRect().height;
+        }
+
+        function addThumbnail(wrap, key, index, url, file, near) {
+            if (failedKeys.has(key) || pendingKeys.has(key)) return;
             for (var i = 0; i < wrap.children.length; i++) {
                 if (wrap.children[i].getAttribute('data-canopy-key') === key) return;
             }
-            function pinIfWasAtBottom() {
-                if (!wasAtBottom || !container || !container.isConnected) return;
-                requestAnimationFrame(function() {
-                    requestAnimationFrame(function() {
-                        // Re-check isConnected here too (not just at the top
-                        // of pinIfWasAtBottom): React can unmount the
-                        // container in the two ticks this waits on, same
-                        // race ScrollPreserveScript's pinToBottom guards
-                        // against for the same reason.
-                        if (!container.isConnected) return;
-                        // Base64 images can decode fast enough that this
-                        // still races a manual scroll, so re-check: only
-                        // pin if scrollTop is still where our own last pin
-                        // (or the pre-insertion snapshot) left it. If it
-                        // moved, the user scrolled deliberately — respect it.
-                        if (container.scrollTop !== lastPinnedScrollTop.get(container)) return;
-                        container.scrollTop = container.scrollHeight - container.clientHeight;
-                        lastPinnedScrollTop.set(container, container.scrollTop);
-                    });
-                });
-            }
             var img = document.createElement('img');
-            img.loading = 'lazy';
-            img.src = url;
             img.setAttribute('data-canopy-key', key);
+            img.setAttribute('data-canopy-index', String(index));
             img.alt = file;
             img.tabIndex = 0;
             img.setAttribute('role', 'button');
@@ -307,13 +330,26 @@ enum ImagePreviewScript {
             img.style.cssText = 'max-width:280px;max-height:180px;border-radius:6px;'
                 + 'border:1px solid var(--vscode-widget-border, rgba(0,0,0,0.12));'
                 + 'cursor:zoom-in;display:block;';
-            img.addEventListener('load', pinIfWasAtBottom);
+            if (near) {
+                img.addEventListener('load', function() {
+                    pendingKeys.delete(key);
+                    // React re-rendered the row while this loaded: the rescan
+                    // builds a new wrap and comes back here.
+                    if (!wrap.isConnected) { scheduleScan(); return; }
+                    var c = findScrollAncestor(wrap);
+                    var following = isFollowing(c);
+                    insertInOrder(wrap, img, index);
+                    if (following) pinToBottom(c);
+                }, { once: true });
+            } else {
+                img.loading = 'lazy';
+            }
             img.addEventListener('error', function() {
+                pendingKeys.delete(key);
                 console.warn('[Canopy ImagePreview] thumbnail failed to load: ' + file);
                 failedKeys.add(key); // stop the remove -> observer -> re-add retry loop
                 img.remove();
-                pinIfWasAtBottom(); // removal also changes scrollHeight
-            });
+            }, { once: true });
             img.addEventListener('click', function(ev) {
                 ev.stopPropagation();
                 openImage(url, file);
@@ -334,7 +370,29 @@ enum ImagePreviewScript {
                     openImage(url, file);
                 }
             });
-            wrap.appendChild(img);
+            if (near) {
+                pendingKeys.add(key);
+                img.src = url;
+                return;
+            }
+            // A cached image takes its size at once even when lazy, so check
+            // and re-pin around the insert here too.
+            var c = findScrollAncestor(wrap);
+            var following = isFollowing(c);
+            insertInOrder(wrap, img, index);
+            img.src = url;
+            if (following) pinToBottom(c);
+            // If it sizes later instead, re-pin then.
+            var entry = lazyWraps.get(wrap);
+            if (!entry) lazyWraps.set(wrap, entry = { h: 0, pending: new Set() });
+            entry.h = wrap.getBoundingClientRect().height;
+            entry.pending.add(img);
+            img.addEventListener('load', function() {
+                var lc = findScrollAncestor(img);
+                if (isFollowing(lc)) pinToBottom(lc);
+                lazySettled(wrap, img);
+            }, { once: true });
+            img.addEventListener('error', function() { lazySettled(wrap, img); }, { once: true });
         }
 
         // A native window, not an in-page overlay: an overlay is bounded by
