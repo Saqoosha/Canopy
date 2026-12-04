@@ -576,10 +576,8 @@ function createWindow() {
       };
 
       if (isLog) {
-        // LogOutputChannel. These methods record every call; they do not read
-        // logLevel. CC 2.1.335 does: it drops a message whose LogLevel is below
-        // this. Info is the level VS Code reports unless the user changes it.
-        base.logLevel = LogLevel.Info;
+        // LogOutputChannel. CC 2.1.335+ drops a message below logLevel; Trace keeps every level.
+        base.logLevel = LogLevel.Trace;
         base.onDidChangeLogLevel = noopEvent;
         const logAt = (level, args) => {
           emit(`[${name}] ${level}: ${args.map(String).join(" ")}\n`);

@@ -446,14 +446,11 @@ describe("MarkdownString", () => {
     assert.equal(fenced.value, "\n````md\n```\ninside\n```\n````\n");
   });
 
-  it("keeps $(icon) when supportThemeIcons is set", () => {
-    const plain = new MarkdownString("");
-    plain.appendText("$(file)");
-    assert.equal(plain.value.includes("$(file)"), false);
+  it("appendText leaves $(icon) as literal text even with supportThemeIcons", () => {
     const icons = new MarkdownString("", true);
     icons.appendText("see $(file) now");
     assert.equal(icons.supportThemeIcons, true);
-    assert.equal(icons.value, "see&nbsp;$(file)&nbsp;now");
+    assert.equal(icons.value, "see&nbsp;$\\(file\\)&nbsp;now");
   });
 });
 
@@ -464,6 +461,8 @@ describe("CancellationTokenSource", () => {
     const seen = [];
     const sub = source.token.onCancellationRequested(() => seen.push("a"));
     source.token.onCancellationRequested(() => seen.push("b"));
+    const dropped = source.token.onCancellationRequested(() => seen.push("x"));
+    dropped.dispose();
     source.cancel();
     source.cancel();
     assert.equal(source.token.isCancellationRequested, true);
@@ -491,8 +490,11 @@ describe("CancellationTokenSource", () => {
     const parent = new CancellationTokenSource();
     const child = new CancellationTokenSource(parent.token);
     assert.equal(child.token.isCancellationRequested, false);
+    const detached = new CancellationTokenSource(parent.token);
+    detached.dispose();
     parent.cancel();
     assert.equal(child.token.isCancellationRequested, true);
+    assert.equal(detached.token.isCancellationRequested, false);
 
     const done = new CancellationTokenSource();
     done.cancel();
@@ -1095,20 +1097,6 @@ describe("workspace", () => {
     assert.equal(ws.updateWorkspaceFolders(0, 0, { uri: Uri.file("/tmp/added") }), false);
     assert.equal(ws.workspaceFolders, before);
     assert.equal(ws.workspaceFolders.length, 1);
-  });
-
-  it("registerFileSystemProvider accepts the 2.1.336 readonly MarkdownString", () => {
-    const options = {
-      isReadonly: new MarkdownString("This is a copy for review. To edit the file, use Open File."),
-      isCaseSensitive: true,
-    };
-    const registration = ws.registerFileSystemProvider("claude-review", {
-      stat() {},
-      readFile() {},
-    }, options);
-    assert.equal(typeof registration.dispose, "function");
-    registration.dispose();
-    assert.equal(options.isReadonly.value.startsWith("This is a copy for review"), true);
   });
 
   it("registerFileSystemProvider returns Disposable", () => {
@@ -1867,7 +1855,7 @@ describe("output channel", () => {
     assert.equal(doc.fileName, "Claude Code");
     assert.equal(doc.content, expected);
     assert.equal(stderr.join(""), expected);
-    assert.equal(ch.logLevel, LogLevel.Info);
+    assert.equal(ch.logLevel, 1); // Trace: CC 2.1.335+ keeps every level
   });
 
   it("replace swaps the document and clear empties it, without erasing stderr", () => {

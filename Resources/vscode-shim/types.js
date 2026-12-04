@@ -241,8 +241,7 @@ const NotebookEditorRevealType = { Default: 0, InCenter: 1, InCenterIfOutsideVie
 // comments namespace is still absent, so that path throws earlier; the enum
 // is here so the property access is not the missing piece.
 const CommentMode = { Editing: 0, Preview: 1 };
-// CC 2.1.335's output-channel wrapper reads these during activate and drops a
-// message whose level is below the channel's logLevel. Off is 0, Error is 5.
+// CC 2.1.335's output-channel wrapper reads these during activate.
 const LogLevel = { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 };
 
 class CodeActionKind {
@@ -409,22 +408,10 @@ class MarkdownString {
   }
 
   appendText(value) {
-    let text = value;
-    const icons = [];
-    if (this.supportThemeIcons) {
-      text = text.replace(/\$\([^)]+\)/g, (icon) => {
-        icons.push(icon);
-        return `\u0000${icons.length - 1}\u0000`;
-      });
-    }
-    text = escapeMarkdownSyntaxTokens(text)
+    this.value += escapeMarkdownSyntaxTokens(value)
       .replace(/([ \t]+)/g, (_match, spaces) => "&nbsp;".repeat(spaces.length))
       .replace(/>/g, "\\>")
       .replace(/\n/g, "\n\n");
-    if (icons.length > 0) {
-      text = text.replace(/\u0000(\d+)\u0000/g, (_match, index) => icons[Number(index)]);
-    }
-    this.value += text;
     return this;
   }
 
