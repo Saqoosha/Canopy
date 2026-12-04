@@ -100,7 +100,11 @@ const {
   NotebookEdit,
   NotebookRange,
   WorkspaceEdit,
+  MarkdownString,
   CancellationTokenNone,
+  CancellationTokenSource,
+  CommentMode,
+  LogLevel,
 } = require("../Resources/vscode-shim/types.js");
 
 const nodePath = require("node:path");
@@ -369,6 +373,23 @@ describe("Notebook stubs", () => {
     assert.deepEqual(edit.cells, []);
   });
 
+  it("NotebookEdit.deleteCells keeps the range and no cells", () => {
+    const range = new NotebookRange(2, 3);
+    const edit = NotebookEdit.deleteCells(range);
+    assert.equal(edit.range, range);
+    assert.equal(edit.index, 2);
+    assert.deepEqual(edit.cells, []);
+  });
+
+  it("NotebookEdit.replaceCells keeps the range and the replacement cells", () => {
+    const range = new NotebookRange(1, 4);
+    const cells = [new NotebookCellData(NotebookCellKind.Code, "x", "python")];
+    const edit = NotebookEdit.replaceCells(range, cells);
+    assert.equal(edit.range, range);
+    assert.equal(edit.index, 1);
+    assert.equal(edit.cells, cells);
+  });
+
   it("NotebookRange stores start and end", () => {
     const r = new NotebookRange(0, 5);
     assert.equal(r.start, 0);
@@ -393,6 +414,122 @@ describe("CancellationTokenNone", () => {
   it("onCancellationRequested returns disposable", () => {
     const d = CancellationTokenNone.onCancellationRequested();
     assert.equal(typeof d.dispose, "function");
+  });
+});
+
+describe("MarkdownString", () => {
+  it("stores the text CC 2.1.336 passes as a readonly-file message", () => {
+    const md = new MarkdownString("This is a copy for review. To edit the file, use Open File.");
+    assert.equal(md.value, "This is a copy for review. To edit the file, use Open File.");
+    assert.equal(md.supportThemeIcons, false);
+    assert.equal(md.supportHtml, false);
+    assert.equal(md.isTrusted, undefined);
+    md.isTrusted = true;
+    md.supportHtml = true;
+    assert.equal(md.isTrusted, true);
+    assert.equal(md.supportHtml, true);
+  });
+
+  it("rejects a non-string value", () => {
+    assert.throws(() => new MarkdownString(1), { name: "TypeError" });
+  });
+
+  it("appends escaped text, raw markdown, and a code fence", () => {
+    const md = new MarkdownString("start");
+    assert.equal(md.appendText("a *b*\n>c"), md);
+    assert.equal(md.value, "starta&nbsp;\\*b\\*\n\n\\>c");
+    assert.equal(md.appendMarkdown("**d**"), md);
+    md.appendCodeblock("const x = 1", "js");
+    assert.equal(md.value, "starta&nbsp;\\*b\\*\n\n\\>c**d**\n```js\nconst x = 1\n```\n");
+    const fenced = new MarkdownString("");
+    fenced.appendCodeblock("```\ninside\n```", "md");
+    assert.equal(fenced.value, "\n````md\n```\ninside\n```\n````\n");
+  });
+
+  it("appendText leaves $(icon) as literal text even with supportThemeIcons", () => {
+    const icons = new MarkdownString("", true);
+    icons.appendText("see $(file) now");
+    assert.equal(icons.supportThemeIcons, true);
+    assert.equal(icons.value, "see&nbsp;$\\(file\\)&nbsp;now");
+  });
+});
+
+describe("CancellationTokenSource", () => {
+  it("starts uncancelled and fires listeners once on cancel", () => {
+    const source = new CancellationTokenSource();
+    assert.equal(source.token.isCancellationRequested, false);
+    const seen = [];
+    const sub = source.token.onCancellationRequested(() => seen.push("a"));
+    source.token.onCancellationRequested(() => seen.push("b"));
+    const dropped = source.token.onCancellationRequested(() => seen.push("x"));
+    dropped.dispose();
+    source.cancel();
+    source.cancel();
+    assert.equal(source.token.isCancellationRequested, true);
+    assert.deepEqual(seen, ["a", "b"]);
+    sub.dispose();
+  });
+
+  it("dispose drops listeners and dispose(true) cancels", () => {
+    const quiet = new CancellationTokenSource();
+    let fired = 0;
+    quiet.token.onCancellationRequested(() => { fired += 1; });
+    quiet.dispose();
+    quiet.cancel();
+    assert.equal(fired, 0);
+    assert.equal(quiet.token.isCancellationRequested, true);
+
+    const loud = new CancellationTokenSource();
+    loud.token.onCancellationRequested(() => { fired += 1; });
+    loud.dispose(true);
+    assert.equal(fired, 1);
+    assert.equal(loud.token.isCancellationRequested, true);
+  });
+
+  it("follows a parent token, including one that is already cancelled", () => {
+    const parent = new CancellationTokenSource();
+    const child = new CancellationTokenSource(parent.token);
+    assert.equal(child.token.isCancellationRequested, false);
+    const detached = new CancellationTokenSource(parent.token);
+    detached.dispose();
+    parent.cancel();
+    assert.equal(child.token.isCancellationRequested, true);
+    assert.equal(detached.token.isCancellationRequested, false);
+
+    const done = new CancellationTokenSource();
+    done.cancel();
+    const late = new CancellationTokenSource(done.token);
+    assert.equal(late.token.isCancellationRequested, true);
+    let immediate = 0;
+    late.token.onCancellationRequested(() => { immediate += 1; });
+    assert.equal(immediate, 1);
+  });
+
+  it("keeps cancelling when a listener throws", () => {
+    const stderr = [];
+    const restore = captureStderr((chunk) => { stderr.push(chunk); });
+    try {
+      const source = new CancellationTokenSource();
+      const seen = [];
+      source.token.onCancellationRequested(() => { throw new Error("nope"); });
+      source.token.onCancellationRequested(() => seen.push("ok"));
+      source.cancel();
+      assert.deepEqual(seen, ["ok"]);
+      assert.match(stderr.join(""), /listener threw/);
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("CommentMode and LogLevel", () => {
+  it("CommentMode.Preview is 1", () => {
+    assert.equal(CommentMode.Editing, 0);
+    assert.equal(CommentMode.Preview, 1);
+  });
+
+  it("LogLevel matches VS Code's numeric order", () => {
+    assert.deepEqual(LogLevel, { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 });
   });
 });
 
@@ -953,6 +1090,13 @@ describe("workspace", () => {
 
   it("workspaceFile is undefined", () => {
     assert.equal(ws.workspaceFile, undefined);
+  });
+
+  it("updateWorkspaceFolders changes nothing", () => {
+    const before = ws.workspaceFolders;
+    assert.equal(ws.updateWorkspaceFolders(0, 0, { uri: Uri.file("/tmp/added") }), false);
+    assert.equal(ws.workspaceFolders, before);
+    assert.equal(ws.workspaceFolders.length, 1);
   });
 
   it("registerFileSystemProvider returns Disposable", () => {
@@ -1711,7 +1855,7 @@ describe("output channel", () => {
     assert.equal(doc.fileName, "Claude Code");
     assert.equal(doc.content, expected);
     assert.equal(stderr.join(""), expected);
-    assert.equal(ch.logLevel, 2);
+    assert.equal(ch.logLevel, 1); // Trace: CC 2.1.335+ keeps every level
   });
 
   it("replace swaps the document and clear empties it, without erasing stderr", () => {
@@ -2141,6 +2285,24 @@ describe("assembleVscodeModule", () => {
     } finally {
       restore();
     }
+  });
+
+  it("exposes the types Claude Code 2.1.336 constructs", () => {
+    const vscode = assembleVscodeModule({ window: {}, workspace: {}, commands: {}, env: {} });
+    const readonly = new vscode.MarkdownString("This is a copy for review. To edit the file, use Open File.");
+    assert.equal(readonly.value, "This is a copy for review. To edit the file, use Open File.");
+    const source = new vscode.CancellationTokenSource();
+    assert.equal(source.token.isCancellationRequested, false);
+    source.cancel();
+    assert.equal(source.token.isCancellationRequested, true);
+    source.dispose();
+    assert.equal(vscode.CommentMode.Preview, 1);
+    assert.equal(vscode.LogLevel.Info, 3);
+    assert.equal(vscode.LogLevel.Debug, 2);
+    const removed = vscode.NotebookEdit.deleteCells(new vscode.NotebookRange(0, 1));
+    assert.equal(removed.index, 0);
+    assert.deepEqual(removed.cells, []);
+    assert.equal(typeof vscode.Disposable.from, "function");
   });
 
   it("lets the extension register a Quick Fix provider (2.1.331 does it in activate)", () => {

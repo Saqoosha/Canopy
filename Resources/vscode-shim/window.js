@@ -5,6 +5,7 @@ const {
   EventEmitter,
   Disposable,
   CancellationTokenNone,
+  LogLevel,
   Uri,
 } = require("./types.js");
 const { readFileTextDocument } = require("./workspace.js");
@@ -575,8 +576,8 @@ function createWindow() {
       };
 
       if (isLog) {
-        // LogOutputChannel. Every level is recorded; logLevel is not consulted.
-        base.logLevel = 2; // Info
+        // LogOutputChannel. CC 2.1.335+ drops a message below logLevel; Trace keeps every level.
+        base.logLevel = LogLevel.Trace;
         base.onDidChangeLogLevel = noopEvent;
         const logAt = (level, args) => {
           emit(`[${name}] ${level}: ${args.map(String).join(" ")}\n`);
