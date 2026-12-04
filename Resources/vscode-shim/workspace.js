@@ -618,6 +618,12 @@ function createWorkspace({ cwd, settingsPath, extensionPackageJson, canopySettin
       return Promise.resolve(false);
     },
 
+    // CC 2.1.335 calls this to add a folder to an empty window. Canopy's
+    // workspace is the folder the session was given, so the call changes nothing.
+    updateWorkspaceFolders() {
+      return false;
+    },
+
     textDocuments: [],
     workspaceFile: undefined,
     rootPath: cwd,

@@ -237,6 +237,13 @@ const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 const FileChangeType = { Changed: 1, Created: 2, Deleted: 3 };
 const NotebookCellKind = { Markup: 1, Code: 2 };
 const NotebookEditorRevealType = { Default: 0, InCenter: 1, InCenterIfOutsideViewport: 2, AtTop: 3 };
+// CC 2.1.336 reads CommentMode.Preview when it builds a hunk comment. The
+// comments namespace is still absent, so that path throws earlier; the enum
+// is here so the property access is not the missing piece.
+const CommentMode = { Editing: 0, Preview: 1 };
+// CC 2.1.335's output-channel wrapper reads these during activate and drops a
+// message whose level is below the channel's logLevel. Off is 0, Error is 5.
+const LogLevel = { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 };
 
 class CodeActionKind {
   constructor(value) {
@@ -328,6 +335,18 @@ class NotebookEdit {
     return new NotebookEdit(index, cells);
   }
 
+  // CC 2.1.336 removes an unapproved notebook cell with deleteCells. replaceCells
+  // is the same shape: a range plus the cells that take its place.
+  static deleteCells(range) {
+    return NotebookEdit.replaceCells(range, []);
+  }
+
+  static replaceCells(range, cells) {
+    const edit = new NotebookEdit(range.start, cells);
+    edit.range = range;
+    return edit;
+  }
+
   constructor(index, cells) {
     this.index = index;
     this.cells = cells;
@@ -355,12 +374,152 @@ class WorkspaceEdit {
 }
 
 // ---------------------------------------------------------------------------
-// CancellationTokenNone
+// MarkdownString
+//
+// CC 2.1.336 constructs one during activate, as the `isReadonly` message of
+// registerFileSystemProvider. The second argument is supportThemeIcons, matching
+// the extension API.
+// ---------------------------------------------------------------------------
+function escapeMarkdownSyntaxTokens(text) {
+  return text.replace(/[\\`*_{}[\]()#+\-!~]/g, "\\$&");
+}
+
+function markdownCodeFence(code, langId) {
+  const runs = code.match(/^`+/gm);
+  let longest = 0;
+  if (runs) {
+    for (const run of runs) {
+      if (run.length > longest) longest = run.length;
+    }
+  }
+  const fence = "`".repeat(longest >= 3 ? longest + 1 : 3);
+  return `${fence}${langId}\n${code}\n${fence}`;
+}
+
+class MarkdownString {
+  constructor(value = "", supportThemeIcons = false) {
+    if (typeof value !== "string") {
+      throw new TypeError("MarkdownString value must be a string");
+    }
+    this.value = value;
+    this.isTrusted = undefined;
+    this.supportThemeIcons = supportThemeIcons;
+    this.supportHtml = false;
+    this.baseUri = undefined;
+  }
+
+  appendText(value) {
+    let text = value;
+    const icons = [];
+    if (this.supportThemeIcons) {
+      text = text.replace(/\$\([^)]+\)/g, (icon) => {
+        icons.push(icon);
+        return `\u0000${icons.length - 1}\u0000`;
+      });
+    }
+    text = escapeMarkdownSyntaxTokens(text)
+      .replace(/([ \t]+)/g, (_match, spaces) => "&nbsp;".repeat(spaces.length))
+      .replace(/>/g, "\\>")
+      .replace(/\n/g, "\n\n");
+    if (icons.length > 0) {
+      text = text.replace(/\u0000(\d+)\u0000/g, (_match, index) => icons[Number(index)]);
+    }
+    this.value += text;
+    return this;
+  }
+
+  appendMarkdown(value) {
+    this.value += value;
+    return this;
+  }
+
+  // value first, language second: that is the extension API's argument order.
+  appendCodeblock(value, language = "") {
+    this.value += `\n${markdownCodeFence(value, language)}\n`;
+    return this;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// CancellationTokenNone / CancellationTokenSource
+//
+// CC 2.1.336 constructs a CancellationTokenSource for the notebook
+// "execute this cell?" prompt, then disposes it.
 // ---------------------------------------------------------------------------
 const CancellationTokenNone = {
   isCancellationRequested: false,
   onCancellationRequested: () => new Disposable(() => {}),
 };
+
+function reportTokenListener(err) {
+  let details;
+  try {
+    details = err && err.stack ? err.stack : String(err);
+  } catch {
+    details = "<unstringifiable thrown value>";
+  }
+  try {
+    process.stderr.write(`[shim:CancellationTokenSource] listener threw: ${details}\n`);
+  } catch {
+    // keep cancel resilient even if stderr is unavailable
+  }
+}
+
+class CancellationTokenSource {
+  constructor(parent) {
+    this._cancelled = false;
+    this._listeners = [];
+    this._parentSub = undefined;
+    const source = this;
+    this.token = {
+      get isCancellationRequested() {
+        return source._cancelled;
+      },
+      onCancellationRequested(listener) {
+        if (source._cancelled) {
+          try {
+            listener();
+          } catch (err) {
+            reportTokenListener(err);
+          }
+          return new Disposable(() => {});
+        }
+        source._listeners.push(listener);
+        return new Disposable(() => {
+          const idx = source._listeners.indexOf(listener);
+          if (idx >= 0) source._listeners.splice(idx, 1);
+        });
+      },
+    };
+    if (parent && parent.isCancellationRequested) {
+      this.cancel();
+    } else if (parent && typeof parent.onCancellationRequested === "function") {
+      this._parentSub = parent.onCancellationRequested(() => this.cancel());
+    }
+  }
+
+  cancel() {
+    if (this._cancelled) return;
+    this._cancelled = true;
+    for (const listener of [...this._listeners]) {
+      try {
+        listener();
+      } catch (err) {
+        reportTokenListener(err);
+      }
+    }
+  }
+
+  // dispose() does not cancel. dispose(true) does, which is VS Code's flag.
+  dispose(cancel = false) {
+    if (cancel) this.cancel();
+    if (this._parentSub) {
+      this._parentSub.dispose();
+      this._parentSub = undefined;
+    }
+    this._listeners.length = 0;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Exports
@@ -388,6 +547,8 @@ module.exports = {
   FileChangeType,
   NotebookCellKind,
   NotebookEditorRevealType,
+  CommentMode,
+  LogLevel,
   TabInputText,
   TabInputTextDiff,
   TabInputWebview,
@@ -397,5 +558,7 @@ module.exports = {
   NotebookEdit,
   NotebookRange,
   WorkspaceEdit,
+  MarkdownString,
   CancellationTokenNone,
+  CancellationTokenSource,
 };

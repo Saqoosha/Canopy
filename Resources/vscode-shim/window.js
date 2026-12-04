@@ -5,6 +5,7 @@ const {
   EventEmitter,
   Disposable,
   CancellationTokenNone,
+  LogLevel,
   Uri,
 } = require("./types.js");
 const { readFileTextDocument } = require("./workspace.js");
@@ -575,8 +576,10 @@ function createWindow() {
       };
 
       if (isLog) {
-        // LogOutputChannel. Every level is recorded; logLevel is not consulted.
-        base.logLevel = 2; // Info
+        // LogOutputChannel. These methods record every call; they do not read
+        // logLevel. CC 2.1.335 does: it drops a message whose LogLevel is below
+        // this. Info is the level VS Code reports unless the user changes it.
+        base.logLevel = LogLevel.Info;
         base.onDidChangeLogLevel = noopEvent;
         const logAt = (level, args) => {
           emit(`[${name}] ${level}: ${args.map(String).join(" ")}\n`);
