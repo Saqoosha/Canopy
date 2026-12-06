@@ -1995,19 +1995,19 @@ enum SidebarLogicProbe {
         record("roster: an unknown wire state decodes to nil",
                RosterSnapshot.activity(fromWireState: "sleeping") == nil)
 
-        // Every open session is published, paned or not. An unpaned one takes
-        // the next index after the strip so the phone's order matches the
-        // sidebar's Open block; `live` says whether an attach can succeed.
+        // Every open session is published, paned or not, in the sidebar's Open-block
+        // order. An unpaned one takes the next index after the strip; `live` says
+        // whether an attach can succeed.
         do {
             let paned = OpenSession(origin: .local(cwd), resumeId: "rp", title: "P", project: "x", status: .live)
             let unpaned = OpenSession(origin: .local(cwd), resumeId: "ru", title: "U", project: "x", status: .dormant)
             let mirror = OpenSession(origin: .mirror(machineId: "M", host: "100.64.0.9", port: 8770),
                                      resumeId: "rm", title: "M", project: "x", status: .live)
             let rows = RosterSnapshot.rows(for: [unpaned, paned, mirror], paneIndexes: [paned.id: 0])
-            record("roster rows: paned first at its strip index",
-                   rows.first?.session.id == paned.id && rows.first?.paneIndex == 0)
-            record("roster rows: unpaned follows, numbered after the strip",
-                   rows.count == 2 && rows[1].session.id == unpaned.id && rows[1].paneIndex == 1)
+            record("roster rows: an unpaned row keeps its openSessions position",
+                   rows.map { $0.session.id } == [unpaned.id, paned.id])
+            record("roster rows: paned keeps its strip index, unpaned is numbered after the strip",
+                   rows.map(\.paneIndex) == [1, 0])
             record("roster rows: a mirror session is never published",
                    !rows.contains { $0.session.id == mirror.id })
             record("roster rows: live means a shim is present",
@@ -2016,9 +2016,9 @@ enum SidebarLogicProbe {
             let u2 = OpenSession(origin: .local(cwd), resumeId: "ru2", title: "U2", project: "x", status: .dormant)
             let launcherRows = RosterSnapshot.rows(for: [u1, paned, u2], paneIndexes: [paned.id: 1])
             record("roster rows: unpaned rows start after a launcher-shifted strip index",
-                   launcherRows.map(\.paneIndex) == [1, 2, 3])
-            record("roster rows: unpaned rows keep openSessions order",
-                   launcherRows.dropFirst().map { $0.session.id } == [u1.id, u2.id])
+                   launcherRows.map(\.paneIndex) == [2, 1, 3])
+            record("roster rows: rows keep openSessions order",
+                   launcherRows.map { $0.session.id } == [u1.id, paned.id, u2.id])
             record("roster rows: no two rows share a paneIndex",
                    Set(launcherRows.map(\.paneIndex)).count == launcherRows.count)
             let stripA = OpenSession(origin: .local(cwd), resumeId: "sa", title: "A", project: "x", status: .live)
@@ -2026,6 +2026,11 @@ enum SidebarLogicProbe {
             let stripOrder = RosterSnapshot.rows(for: [stripB, stripA], paneIndexes: [stripA.id: 0, stripB.id: 1])
             record("roster rows: paned rows follow the strip order, not openSessions order",
                    stripOrder.map { $0.session.id } == [stripA.id, stripB.id])
+            let gap = OpenSession(origin: .local(cwd), resumeId: "sg", title: "G", project: "x", status: .dormant)
+            let mixed = RosterSnapshot.rows(for: [stripB, gap, stripA],
+                                            paneIndexes: [stripA.id: 0, stripB.id: 1])
+            record("roster rows: paned slots take strip order around an unpaned row",
+                   mixed.map { $0.session.id } == [stripA.id, gap.id, stripB.id])
         }
 
         // Pairing: the string the phone pastes is the one another Canopy
