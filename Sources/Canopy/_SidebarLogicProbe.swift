@@ -2031,6 +2031,12 @@ enum SidebarLogicProbe {
                                             paneIndexes: [stripA.id: 0, stripB.id: 1])
             record("roster rows: paned slots take strip order around an unpaned row",
                    mixed.map { $0.session.id } == [stripA.id, gap.id, stripB.id])
+            let pairedMirror = OpenSession(origin: .mirror(machineId: "M", host: "100.64.0.9", port: 8770),
+                                           resumeId: "pm", title: "PM", project: "x", status: .live)
+            let withMirror = RosterSnapshot.rows(for: [pairedMirror, gap, stripA],
+                                                 paneIndexes: [stripA.id: 0, pairedMirror.id: 1])
+            record("roster rows: a paned mirror keeps its slot and is then dropped",
+                   withMirror.map { $0.session.id } == [stripA.id, gap.id])
         }
 
         // Pairing: the string the phone pastes is the one another Canopy
