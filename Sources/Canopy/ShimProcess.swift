@@ -315,11 +315,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private var mirrorRing: MirrorFrameRing?
 
     /// Stamps the next seq on `payload`, and buffers it while the ring exists.
-    private func stampedForResume(_ payload: [String: Any]) -> [String: Any] {
+    private func stampedForResume(_ payload: [String: Any], buffer: Bool = true) -> [String: Any] {
         mirrorSeq += 1
         var stamped = payload
         stamped["seq"] = mirrorSeq
-        if mirrorRing != nil {
+        if buffer, mirrorRing != nil {
             let bytes = (try? JSONSerialization.data(withJSONObject: stamped).count) ?? 0
             mirrorRing?.append(seq: mirrorSeq, payload: stamped, liveChannel: channelId, bytes: bytes)
         }
@@ -1039,7 +1039,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// list. Snapshots are pushed to `statusBarData.subagents` on change.
     private var subagentTracker = SubagentTracker()
 
-    /// Which subagent frames Mac mirror pages receive; see `MirrorSubagentFilter`.
+    /// Which subagent frames mirror pages, Mac and phone, receive; see `MirrorSubagentFilter`.
     private var mirrorSubagentFilter = MirrorSubagentFilter()
 
     /// True when the most recent assistant message contained a
@@ -5915,10 +5915,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             return
         }
 
+        // Before the guard, so the filter has seen the launch when a mirror attaches later.
+        let mirrorsReceive = Self.ioMessage(in: payload).map { mirrorSubagentFilter.observe($0) } ?? true
         // Before the guard: a headless session with its phone gone is exactly when the ring must keep recording.
-        let stamped = stampedForResume(payload)
-        // Before the guard too, so the filter has seen the launch when a mirror attaches later.
-        let macMirrorsReceive = Self.ioMessage(in: payload).map { mirrorSubagentFilter.observe($0) } ?? true
+        // A frame mirrors do not receive stays out of the ring, or a phone's resume would replay it.
+        let stamped = stampedForResume(payload, buffer: mirrorsReceive)
         guard webView != nil || !mirrors.isEmpty else {
             // A session started for a mirror (`SessionStore.startHeadlessSession`)
             // has no page here by design, and its CLI keeps talking after the
@@ -5933,8 +5934,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         for (key, mirror) in mirrors {
             guard let target = mirror.sink else { stale.append(key); continue }
             let isPhone = (target as? MirrorConnection)?.isMacClient == false
-            // The phone draws subagent frames itself and resumes from the ring, which keeps every frame.
-            guard isPhone || macMirrorsReceive else { continue }
+            guard mirrorsReceive else { continue }
             post(Self.retargeted(isPhone ? stamped : quieted, from: channelId, to: mirror.channelId), to: target)
         }
         for key in stale { mirrors[key] = nil }
