@@ -16,6 +16,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 SPARKLE_BIN="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
 APPCAST_DIR="${BUILD_DIR}/appcast"
+source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 # Sparkle's generate_appcast attaches every DMG it inspects for delta
 # generation and does not detach them — they pile up across releases as
@@ -199,7 +200,7 @@ fi
 # If an existing appcast.xml exists on gh-pages, fetch it so generate_appcast
 # can append to it (preserving older versions in the feed).
 EXISTING_APPCAST=$(mktemp)
-if git show origin/gh-pages:appcast.xml > "$EXISTING_APPCAST" 2>/dev/null; then
+if git -C "$GIT_WORKDIR" show origin/gh-pages:appcast.xml > "$EXISTING_APPCAST" 2>/dev/null; then
   cp "$EXISTING_APPCAST" "$APPCAST_DIR/appcast.xml"
   echo "Fetched existing appcast.xml from gh-pages"
 fi
@@ -350,13 +351,13 @@ WORKTREE_DIR=$(mktemp -d)
 trap 'cleanup_appcast_mounts; rm -rf "$WORKTREE_DIR"' EXIT
 
 # Check if gh-pages branch exists
-if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
-  git worktree add "$WORKTREE_DIR" origin/gh-pages --detach
+if git -C "$GIT_WORKDIR" rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+  git -C "$GIT_WORKDIR" worktree add "$WORKTREE_DIR" origin/gh-pages --detach
   cd "$WORKTREE_DIR"
   git checkout -B gh-pages origin/gh-pages
 else
   # Create orphan gh-pages branch
-  git worktree add --detach "$WORKTREE_DIR"
+  git -C "$GIT_WORKDIR" worktree add --detach "$WORKTREE_DIR"
   cd "$WORKTREE_DIR"
   git checkout --orphan gh-pages
   git rm -rf . 2>/dev/null || true
@@ -374,4 +375,4 @@ else
 fi
 
 cd "$ROOT_DIR"
-git worktree remove "$WORKTREE_DIR" 2>/dev/null || true
+git -C "$GIT_WORKDIR" worktree remove "$WORKTREE_DIR" 2>/dev/null || true
