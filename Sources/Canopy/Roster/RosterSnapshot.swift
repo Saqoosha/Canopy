@@ -136,22 +136,15 @@ struct RosterSnapshot: Codable, Equatable {
     /// twice on the phone and route replies to a Mac that cannot inject them.
     static func rows(for openSessions: [OpenSession], paneIndexes: [OpenSession.ID: Int])
         -> [(session: OpenSession, paneIndex: Int)] {
-        // Mirror sessions hold sidebar and strip positions too, so they are dropped only after placing.
-        var strip = openSessions.compactMap { s in paneIndexes[s.id].map { (session: s, paneIndex: $0) } }
+        let published = openSessions.filter { if case .mirror = $0.origin { false } else { true } }
+        var strip = published.compactMap { s in paneIndexes[s.id].map { (session: s, paneIndex: $0) } }
             .sorted { $0.paneIndex < $1.paneIndex }
             .makeIterator()
         var next = paneIndexes.values.max().map { $0 + 1 } ?? 0
-        return openSessions.compactMap { session -> (session: OpenSession, paneIndex: Int)? in
-            let row: (session: OpenSession, paneIndex: Int)
-            if paneIndexes[session.id] != nil, let slot = strip.next() {
-                row = slot
-            } else {
-                if case .mirror = session.origin { return nil }
-                row = (session, next)
-                next += 1
-            }
-            if case .mirror = row.session.origin { return nil }
-            return row
+        return published.map { session in
+            if paneIndexes[session.id] != nil, let slot = strip.next() { return slot }
+            defer { next += 1 }
+            return (session, next)
         }
     }
 
