@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 SPARKLE_BIN="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
-source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 usage() {
   echo "Usage: $0 <version>"
@@ -26,6 +25,7 @@ if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 cd "$ROOT_DIR"
+source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 echo "=== Releasing Canopy ${VERSION} ==="
 
@@ -60,7 +60,7 @@ Co-Authored-By: Claude ${MODEL_NAME:-Opus 4.6} <noreply@anthropic.com>"
 jj bookmark set main -r @
 jj new
 jj git push --bookmark main
-RELEASE_COMMIT=$(jj log -r @- --no-graph -T commit_id)
+RELEASE_COMMIT=$(jj log -r @- --no-graph --color=never -T commit_id)
 
 # Create and push git tag (force-update if re-releasing the same version)
 if git -C "$GIT_WORKDIR" rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
