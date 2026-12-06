@@ -607,7 +607,7 @@ final class RosterPublisher {
             publishedAt: now,
             sessionPct: limits.sessionPct,
             weeklyPct: limits.weeklyPct,
-            panes: rows.sorted { $0.paneIndex < $1.paneIndex },
+            panes: rows,  // already in the sidebar's Open-block order
             hasSessionWindow: !limits.hasNoSessionWindow)
     }
 

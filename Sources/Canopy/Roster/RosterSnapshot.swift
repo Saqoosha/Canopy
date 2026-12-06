@@ -128,24 +128,24 @@ struct RosterSnapshot: Codable, Equatable {
 
     static func isLive(_ session: OpenSession) -> Bool { session.shim != nil }
 
-    /// The sessions to publish, each with its row index. Paned sessions keep
-    /// their strip index; every other open session follows in `openSessions`
-    /// order so the phone's list reads like the sidebar's Open block. Unpaned
-    /// rows start after the highest strip index, because a launcher pane holds
-    /// a strip position without a row. A `.mirror` origin is skipped: it is
-    /// another Mac's session, and publishing it here would show it twice on
-    /// the phone and route replies to a Mac that cannot inject them.
+    /// The sessions to publish, in the sidebar's Open-block order, each with its row index.
+    /// Unpaned sessions keep their `openSessions` position; the paned positions are filled
+    /// in strip order. Paned rows keep their strip index; unpaned rows are numbered after the
+    /// highest one, because a launcher pane holds a strip position without a row. A `.mirror`
+    /// origin is skipped: it is another Mac's session, and publishing it here would show it
+    /// twice on the phone and route replies to a Mac that cannot inject them.
     static func rows(for openSessions: [OpenSession], paneIndexes: [OpenSession.ID: Int])
         -> [(session: OpenSession, paneIndex: Int)] {
-        var paned: [(session: OpenSession, paneIndex: Int)] = []
-        var unpaned: [OpenSession] = []
-        for session in openSessions {
-            if case .mirror = session.origin { continue }
-            if let index = paneIndexes[session.id] { paned.append((session, index)) } else { unpaned.append(session) }
+        let published = openSessions.filter { if case .mirror = $0.origin { false } else { true } }
+        var strip = published.compactMap { s in paneIndexes[s.id].map { (session: s, paneIndex: $0) } }
+            .sorted { $0.paneIndex < $1.paneIndex }
+            .makeIterator()
+        var next = paneIndexes.values.max().map { $0 + 1 } ?? 0
+        return published.map { session in
+            if paneIndexes[session.id] != nil, let slot = strip.next() { return slot }
+            defer { next += 1 }
+            return (session, next)
         }
-        paned.sort { $0.paneIndex < $1.paneIndex }
-        let next = paneIndexes.values.max().map { $0 + 1 } ?? 0
-        return paned + unpaned.enumerated().map { ($0.element, next + $0.offset) }
     }
 
     /// Session id → pane index, for the panes that hold a session.
