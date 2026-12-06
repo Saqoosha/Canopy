@@ -5,8 +5,8 @@ import Foundation
 /// full transcript replay (#320).
 ///
 /// Bounded by bytes and by count, oldest dropped first. `floor` is the highest seq no
-/// longer held: every frame stamped after it is here, which is the whole contract a
-/// resume needs. A frame larger than `maxBytes` on its own evicts itself and raises
+/// longer held: every frame mirrors received after it is here, which is the whole contract a
+/// resume needs. Seqs can skip: a frame `MirrorSubagentFilter` holds back is stamped but not kept. A frame larger than `maxBytes` on its own evicts itself and raises
 /// `floor` to it, so a cursor from before it falls back to the full replay.
 struct MirrorFrameRing {
     struct Frame {
