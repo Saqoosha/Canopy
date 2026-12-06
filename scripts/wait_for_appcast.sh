@@ -14,11 +14,12 @@ set -euo pipefail
 VERSION="${1:?usage: wait_for_appcast.sh <version>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 FEED_URL=$(sed -n 's/.*SUFeedURL: *"\(.*\)".*/\1/p' "${ROOT_DIR}/project.yml")
 [[ -n "$FEED_URL" ]] || { echo "error: SUFeedURL not found in project.yml" >&2; exit 1; }
-REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-SHA=$(git -C "$ROOT_DIR" ls-remote origin refs/heads/gh-pages | cut -f1)
+REPO="$GH_REPO"
+SHA=$(git -C "$GIT_WORKDIR" ls-remote origin refs/heads/gh-pages | cut -f1)
 [[ -n "$SHA" ]] || { echo "error: no gh-pages branch on origin" >&2; exit 1; }
 command -v timeout >/dev/null || { echo "error: needs timeout (brew install coreutils)" >&2; exit 1; }
 echo "Waiting for appcast ${VERSION} (gh-pages ${SHA:0:7}, ${FEED_URL})"

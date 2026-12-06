@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 SPARKLE_BIN="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
+source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 usage() {
   echo "Usage: $0 <version>"
@@ -59,15 +60,16 @@ Co-Authored-By: Claude ${MODEL_NAME:-Opus 4.6} <noreply@anthropic.com>"
 jj bookmark set main -r @
 jj new
 jj git push --bookmark main
+RELEASE_COMMIT=$(jj log -r @- --no-graph -T commit_id)
 
 # Create and push git tag (force-update if re-releasing the same version)
-if git rev-parse "$TAG" >/dev/null 2>&1; then
+if git -C "$GIT_WORKDIR" rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
   echo "Tag $TAG already exists, updating to current commit"
-  git tag -d "$TAG"
-  git push origin ":refs/tags/$TAG" 2>/dev/null || true
+  git -C "$GIT_WORKDIR" tag -d "$TAG"
+  git -C "$GIT_WORKDIR" push origin ":refs/tags/$TAG" 2>/dev/null || true
 fi
-git tag "$TAG"
-git push origin "$TAG"
+git -C "$GIT_WORKDIR" tag "$TAG" "$RELEASE_COMMIT"
+git -C "$GIT_WORKDIR" push origin "$TAG"
 
 echo "=== Creating GitHub Release ==="
 if gh release view "$TAG" >/dev/null 2>&1; then

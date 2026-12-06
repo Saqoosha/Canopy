@@ -28,6 +28,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 SPARKLE_BIN="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
+source "${ROOT_DIR}/scripts/git_workdir.sh"
 
 PUSH=0
 [[ "${1:-}" == "--push" ]] && PUSH=1
@@ -55,8 +56,8 @@ trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
 echo "=== Fetching published appcast from gh-pages ==="
-git fetch origin gh-pages --quiet
-git show origin/gh-pages:appcast.xml > "${WORK}/appcast.xml"
+git -C "$GIT_WORKDIR" fetch origin gh-pages --quiet
+git -C "$GIT_WORKDIR" show origin/gh-pages:appcast.xml > "${WORK}/appcast.xml"
 
 # Every DMG the feed references, in feed order. Read with a while loop rather
 # than `mapfile`: that builtin arrived in bash 4 and macOS still ships 3.2 at
@@ -152,7 +153,7 @@ fi
 echo "=== Pushing to gh-pages ==="
 WORKTREE_DIR=$(mktemp -d)
 
-git worktree add "$WORKTREE_DIR" origin/gh-pages --detach --quiet
+git -C "$GIT_WORKDIR" worktree add "$WORKTREE_DIR" origin/gh-pages --detach --quiet
 (
   cd "$WORKTREE_DIR"
   git checkout -B gh-pages origin/gh-pages --quiet
@@ -169,4 +170,4 @@ Each full-DMG enclosure now points at the release that holds its file
     echo "Pushed appcast.xml to gh-pages"
   fi
 )
-git worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
+git -C "$GIT_WORKDIR" worktree remove "$WORKTREE_DIR" --force 2>/dev/null || true
