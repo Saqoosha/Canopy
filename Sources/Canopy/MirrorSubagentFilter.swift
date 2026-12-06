@@ -1,11 +1,12 @@
 import Foundation
 
-/// Decides which subagent frames a Mac mirror page receives.
+/// Decides which subagent frames a mirror page, Mac or phone, receives.
 ///
 /// The CC webview hides a subagent's frame (`parent_tool_use_id` set) only when
 /// its agent map knows the parent `Agent` call as a background one (`KH()` in the
 /// 2.1.332 bundle). A mirror page builds that map from the `get_session` replay,
-/// which starts at the last compact boundary. A background agent launched before
+/// which starts at the last compact boundary (and is cut to the last typed turns:
+/// 50 for a Mac, 10 for a phone). A background agent launched before
 /// the boundary is therefore unknown to the mirror, and every frame it sends later
 /// is drawn as a top-level row of the main conversation, while the primary page,
 /// which saw the launch live, hides it. Measured 2026-12-01 on a session whose two
