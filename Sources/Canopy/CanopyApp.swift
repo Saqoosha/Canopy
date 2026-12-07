@@ -155,6 +155,16 @@ struct CanopyApp: App {
 
                 Divider()
 
+                // Ctrl+` as in VS Code. The key is handled by the Cmd+W
+                // monitor; this sets the menu's label.
+                Button("Toggle Terminal") {
+                    sidebarStore.toggleFocusedPaneTerminal()
+                }
+                .keyboardShortcut("`", modifiers: .control)
+                .disabled(!sidebarStore.canToggleFocusedPaneTerminal)
+
+                Divider()
+
                 Button("Load Previous Session") {
                     sidebarStore.cycleFocusedPaneSession(delta: -1)
                 }
@@ -719,11 +729,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// windows. The monitor runs before responder-chain dispatch, so neither
     /// `performClose(_:)` nor the SwiftUI menu's keyEquivalent ever fires —
     /// we route the keystroke straight to our session/window logic.
-    /// Cmd+Shift+W (Close Window) is NOT consumed: only plain Cmd+W matches.
+    /// Cmd+Shift+W (Close Window) is NOT consumed.
     private func installCmdWMonitor() {
         guard cmdWMonitor == nil else { return }
         cmdWMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Ctrl+` (Toggle Terminal), whichever view holds the keyboard.
+            if SessionTerminal.isToggleChord(modifiers: event.modifierFlags,
+                                             characters: event.charactersIgnoringModifiers,
+                                             isRepeat: event.isARepeat),
+               let window = event.window, isCanopyWindow(window),
+               let store = SessionStore.shared, store.canToggleFocusedPaneTerminal {
+                store.toggleFocusedPaneTerminal()
+                return nil
+            }
             guard modifiers == .command,
                   event.charactersIgnoringModifiers?.lowercased() == "w"
             else { return event }

@@ -13,6 +13,7 @@ private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "SessionCont
 struct SessionContainer: View {
     @Bindable var session: OpenSession
     var onCrash: ((Int32) -> Void)?
+    @State private var paneHeight: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -77,6 +78,11 @@ struct SessionContainer: View {
                     .animation(.easeInOut(duration: 0.3), value: session.connection.isOverlayVisible)
                 }
 
+                if session.terminal.isOpen, let folder = session.origin.localWorkingDirectory {
+                    TerminalDrawer(terminal: session.terminal, workingDirectory: folder,
+                                   maxHeight: paneHeight > 0 ? paneHeight - 160 : .infinity)
+                }
+
                 // Subagent activity is not rendered here: the extension draws
                 // its own "N agents" pill in the composer.
                 AccountLimitBanner(session: session)
@@ -100,6 +106,7 @@ struct SessionContainer: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: session.status == .spawning)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
         .task(id: session.id) {
             // Boot the spawning state regardless of how the OpenSession was
             // created. Flip to .live a short delay after the webview HTML

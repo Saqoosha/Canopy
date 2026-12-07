@@ -35,6 +35,13 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.0
+  # libghostty (Ghostty's terminal engine: Metal renderer, input, PTY, surface
+  # C API) as a prebuilt xcframework, for the per-session terminal drawer.
+  # Upstream's surface API is unversioned, so treat every bump as a
+  # `ghostty.h` audit. v0.4.0 = Ghostty v1.4.0-7-g46e9dc9.
+  Libghostty:
+    url: https://github.com/sethdeckard/libghostty-spm
+    exactVersion: 0.4.0
 
 settings:
   base:
@@ -84,6 +91,10 @@ targets:
     dependencies:
       - package: Sparkle
         product: Sparkle
+      - package: Libghostty
+        product: GhosttyKit
+      - package: Libghostty
+        product: GhosttyKitResources
     entitlements:
       path: Sources/Canopy/Canopy.entitlements
       properties:
@@ -99,6 +110,13 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: sh.saqoo.Canopy
       SWIFT_STRICT_CONCURRENCY: complete
+      # Under `base:` because XcodeGen ignores flat keys beside `configs:`.
+      base:
+        # libghostty's static archive needs these; SwiftPM's binaryTarget
+        # does not carry link flags. Carbon = the TIS keyboard-layout calls.
+        OTHER_LDFLAGS:
+          - "-lc++"
+          - "-framework Carbon"
       configs:
         Debug:
           # Debug's own bundle id lives HERE, not only in

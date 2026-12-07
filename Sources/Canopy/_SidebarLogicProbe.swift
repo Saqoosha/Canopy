@@ -17339,6 +17339,54 @@ enum SidebarLogicProbe {
                    == "cd '/Users/me/it'\\''s here'",
                ShimProcess.terminalShellLine(shellCommand: nil, sessionDirectory: "/Users/me/it's here") ?? "nil")
 
+        // Terminal drawer: the Ctrl+` chord, the link filter, and which sessions get a drawer.
+        do {
+            func chord(_ m: NSEvent.ModifierFlags, _ c: String?, repeat r: Bool = false) -> Bool {
+                SessionTerminal.isToggleChord(modifiers: m, characters: c, isRepeat: r)
+            }
+            record("terminal drawer: Ctrl+` toggles", chord(.control, "`"))
+            record("terminal drawer: Ctrl+` toggles with Caps Lock on", chord([.control, .capsLock], "`"))
+            record("terminal drawer: a key repeat does not toggle again", !chord(.control, "`", repeat: true))
+            record("terminal drawer: Cmd+Ctrl+` and Ctrl+Opt+` do not toggle",
+                   !chord([.control, .command], "`") && !chord([.control, .option], "`"))
+            record("terminal drawer: plain ` and Ctrl+other keys do not toggle",
+                   !chord([], "`") && !chord(.control, "c"))
+            record("terminal drawer: http and https links open, any case",
+                   GhosttyRuntime.openableURL("https://example.com/a") != nil
+                       && GhosttyRuntime.openableURL("HTTP://example.com") != nil)
+            record("terminal drawer: file, javascript and custom-scheme links are refused",
+                   GhosttyRuntime.openableURL("file:///etc/passwd") == nil
+                       && GhosttyRuntime.openableURL("javascript:alert(1)") == nil
+                       && GhosttyRuntime.openableURL("x-custom://open") == nil)
+
+            let dir = URL(fileURLWithPath: "/tmp")
+            func toggleable(_ origin: OpenSession.Origin) -> (can: Bool, openedAfterToggle: Bool) {
+                let store = SessionStore()
+                let session = OpenSession(origin: origin, resumeId: "t-\(UUID().uuidString)", title: "T", project: "P")
+                store._probeSeedOpenSessions([session])
+                store.selection = .session(session.id)
+                let can = store.canToggleFocusedPaneTerminal
+                // Toggling a local session would start a real shell, so only the refused ones are toggled.
+                if !can { store.toggleFocusedPaneTerminal() }
+                return (can, session.terminal.isOpen)
+            }
+            record("terminal drawer: a local session gets one", toggleable(.local(dir)).can)
+            record("terminal drawer: a teleported session gets one",
+                   toggleable(.teleportedFrom(cloudSessionId: "c", localPath: dir)).can)
+            let remote = toggleable(.remote(host: "studio", path: dir))
+            record("terminal drawer: an SSH remote session gets none, and Ctrl+` leaves it closed",
+                   !remote.can && !remote.openedAfterToggle)
+            let mirror = toggleable(.mirror(machineId: "M", host: "100.64.0.9", port: 8770))
+            record("terminal drawer: another Mac's session gets none, and Ctrl+` leaves it closed",
+                   !mirror.can && !mirror.openedAfterToggle)
+            record("terminal drawer: the launcher gets none",
+                   { let st = SessionStore(); st.selection = .launcher; return !st.canToggleFocusedPaneTerminal }())
+            let fresh = SessionTerminal()
+            fresh.close()
+            fresh.close()
+            record("terminal drawer: closing with no shell is a no-op", !fresh.isOpen && fresh.view == nil)
+        }
+
         // Summary
         lines.append("--- \(pass) passed, \(fail) failed ---")
         return (lines.joined(separator: "\n"), fail)
