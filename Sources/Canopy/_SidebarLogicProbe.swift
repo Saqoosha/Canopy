@@ -117,15 +117,22 @@ enum SidebarLogicProbe {
                        && (inner?["response"] as? [String: Any])?["type"] as? String == "new_conversation_tab_response")
             let acceptDiff: [String: Any] = ["type": "request", "requestId": "d1", "channelId": "c",
                                              "request": ["type": "accept_diff", "channelId": "c", "filePath": "/f", "diffToken": "t"]]
-            let diffReply = (RemoteMirrorBridge.acceptDiffNotFound(requestId: "d1")["message"] as? [String: Any])
-            record("mirror: accept_diff is answered on the client as not found",
-                   RemoteMirrorBridge.acceptDiffRequestId(acceptDiff) == "d1"
+            var answered: [[String: Any]] = []
+            var forwarded: [[String: Any]] = []
+            let routePage = { (dict: [String: Any]) in
+                RemoteMirrorBridge.route(dict, answersTabs: true, answer: { answered.append($0) },
+                                         openTab: { _ in }, forward: { forwarded.append($0) })
+            }
+            routePage(acceptDiff)
+            let diffReply = answered.first?["message"] as? [String: Any]
+            record("mirror: accept_diff is answered on the client as not found, not sent to the host",
+                   forwarded.isEmpty && answered.count == 1
                        && diffReply?["requestId"] as? String == "d1"
                        && (diffReply?["response"] as? [String: Any])?["type"] as? String == "accept_diff_response"
                        && (diffReply?["response"] as? [String: Any])?["found"] as? Bool == false)
+            routePage(["type": "request", "requestId": "d2", "request": ["type": "open_diff"]])
             record("mirror: open_diff still goes to the host",
-                   RemoteMirrorBridge.acceptDiffRequestId(["type": "request", "requestId": "d2",
-                                                           "request": ["type": "open_diff"]]) == nil)
+                   answered.count == 1 && forwarded.first?["requestId"] as? String == "d2")
             record("tabs: a prefill cannot break out of its attribute",
                    WebViewContainer.htmlAttributeEscaped("a\"><script>&") == "a&quot;&gt;&lt;script&gt;&amp;")
             let badId: [String: Any] = ["type": "request", "requestId": "q4", "request": [

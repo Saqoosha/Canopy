@@ -209,16 +209,27 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
         didReceive message: WKScriptMessage
     ) {
         guard let dict = message.body as? [String: Any] else { return }
-        if let onNewConversationTab, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {
-            webView?.deliver(ConversationTabRouting.response(kind: kind, requestId: requestId))
-            if let tab = ConversationTabRouting.newTab(dict) { onNewConversationTab(tab) }
+        Self.route(dict, answersTabs: onNewConversationTab != nil,
+                   answer: { [weak self] in self?.webView?.deliver($0) },
+                   openTab: { [weak self] in self?.onNewConversationTab?($0) },
+                   forward: { [weak self] in self?.sendJSONObject($0) })
+    }
+
+    /// A page message: answered here (`answer`, plus `openTab` for a fork), or sent to the host (`forward`).
+    static func route(_ dict: [String: Any], answersTabs: Bool,
+                      answer: ([String: Any]) -> Void,
+                      openTab: (ConversationTabRouting.NewTab) -> Void,
+                      forward: ([String: Any]) -> Void) {
+        if answersTabs, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {
+            answer(ConversationTabRouting.response(kind: kind, requestId: requestId))
+            if let tab = ConversationTabRouting.newTab(dict) { openTab(tab) }
             return
         }
-        if let requestId = Self.acceptDiffRequestId(dict) {
-            webView?.deliver(Self.acceptDiffNotFound(requestId: requestId))
+        if let requestId = acceptDiffRequestId(dict) {
+            answer(acceptDiffNotFound(requestId: requestId))
             return
         }
-        sendJSONObject(dict)
+        forward(dict)
     }
 
     /// The id of an `accept_diff` request, or nil. Answered here with `found: false`, the page
