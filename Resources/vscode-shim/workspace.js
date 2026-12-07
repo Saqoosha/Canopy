@@ -660,6 +660,8 @@ function createWorkspace({ cwd, settingsPath, extensionPackageJson, canopySettin
     onDidCloseTextDocument: noopEvent,
     onDidChangeTextDocument: noopEvent,
     onDidSaveTextDocument: noopEvent,
+    // Read by `open_diff` (CC 2.1.337); missing, it threw and left an Edit card waiting 15 s on Yes.
+    onWillSaveTextDocument: noopEvent,
     onDidCreateFiles: noopEvent,
     onDidDeleteFiles: noopEvent,
     onDidRenameFiles: noopEvent,
