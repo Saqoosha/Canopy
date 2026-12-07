@@ -77,6 +77,10 @@ struct SessionContainer: View {
                     .animation(.easeInOut(duration: 0.3), value: session.connection.isOverlayVisible)
                 }
 
+                if session.terminal.isOpen, let folder = session.origin.localWorkingDirectory {
+                    TerminalDrawer(terminal: session.terminal, workingDirectory: folder)
+                }
+
                 // Subagent activity is not rendered here: the extension draws
                 // its own "N agents" pill in the composer.
                 AccountLimitBanner(session: session)

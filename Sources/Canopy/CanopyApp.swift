@@ -155,6 +155,18 @@ struct CanopyApp: App {
 
                 Divider()
 
+                // Ctrl+` as in VS Code. The shell starts in the session's
+                // folder, so a session on another machine has none.
+                // The key itself is handled by the Cmd+W monitor, which the
+                // webview cannot swallow; this shortcut is the menu's label.
+                Button("Toggle Terminal") {
+                    sidebarStore.toggleFocusedPaneTerminal()
+                }
+                .keyboardShortcut("`", modifiers: .control)
+                .disabled(!sidebarStore.canToggleFocusedPaneTerminal)
+
+                Divider()
+
                 Button("Load Previous Session") {
                     sidebarStore.cycleFocusedPaneSession(delta: -1)
                 }
@@ -724,6 +736,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard cmdWMonitor == nil else { return }
         cmdWMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Ctrl+` (Toggle Terminal) never reaches the menu's key equivalent
+            // while the WKWebView holds focus, so it is routed here too.
+            if modifiers == .control, event.charactersIgnoringModifiers == "`",
+               let window = event.window, isCanopyWindow(window),
+               let store = SessionStore.shared, store.canToggleFocusedPaneTerminal {
+                store.toggleFocusedPaneTerminal()
+                return nil
+            }
             guard modifiers == .command,
                   event.charactersIgnoringModifiers?.lowercased() == "w"
             else { return event }

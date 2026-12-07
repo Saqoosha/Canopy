@@ -1140,10 +1140,35 @@ final class SessionStore {
     private func makeFocusedPaneKeyResponder() {
         guard let pane = focusedPane,
               case .session(let id) = pane.content,
-              let webView = openSessions.first(where: { $0.id == id })?.webView,
+              let session = openSessions.first(where: { $0.id == id }),
+              let webView = session.webView,
               let window = webView.window
         else { return }
+        // The pane-wide tap gesture lands here on every click, including a
+        // click into this pane's own terminal drawer, which has just taken
+        // first responder. Leave it there.
+        if let terminal = session.terminal.view, window.firstResponder === terminal { return }
         window.makeFirstResponder(webView)
+    }
+
+    /// Whether the focused pane shows a session whose folder is on this Mac,
+    /// the only kind that gets a terminal drawer.
+    var canToggleFocusedPaneTerminal: Bool {
+        activeSession?.origin.localWorkingDirectory != nil
+    }
+
+    /// Ctrl+`: open the focused pane's terminal drawer with the keyboard in
+    /// it, or hide it and hand the keyboard back to the chat.
+    func toggleFocusedPaneTerminal() {
+        guard canToggleFocusedPaneTerminal, let session = activeSession else { return }
+        session.terminal.toggle()
+        if !session.terminal.isOpen { returnKeyboardToFocusedPane() }
+    }
+
+    /// Give the focused pane's webview the keyboard, after its terminal drawer
+    /// was hidden or closed.
+    func returnKeyboardToFocusedPane() {
+        DispatchQueue.main.async { [weak self] in self?.makeFocusedPaneKeyResponder() }
     }
 
     /// Put the caret in the focused pane's chat composer, at the DOM level.
@@ -2298,6 +2323,7 @@ final class SessionStore {
         session.webView = nil
         session.mirrorBridge?.close()
         session.mirrorBridge = nil
+        session.terminal.close()
         openSessions.remove(at: idx)
         removePanesForClosedSession(id)
 

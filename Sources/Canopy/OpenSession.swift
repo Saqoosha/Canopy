@@ -149,6 +149,9 @@ final class OpenSession: Identifiable, Hashable {
     /// Files the other Mac ships into a mirror pane (`MirrorFileWire`); the
     /// pane's transfer overlay reads it. Inert for every other origin.
     let fileTransfer = MirrorFileReceiver()
+    /// The terminal drawer under this session's pane (⌃`). Its shell runs in
+    /// the GUI process; only offered when `origin.localWorkingDirectory` exists.
+    let terminal = SessionTerminal()
     var permissionMode: PermissionMode
     var model: String?
     var effortLevel: String?
