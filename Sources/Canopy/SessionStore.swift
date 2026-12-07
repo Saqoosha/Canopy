@@ -1160,8 +1160,8 @@ final class SessionStore {
     /// Ctrl+`: open the focused pane's terminal drawer with the keyboard in
     /// it, or hide it and hand the keyboard back to the chat.
     func toggleFocusedPaneTerminal() {
-        guard canToggleFocusedPaneTerminal, let session = activeSession else { return }
-        session.terminal.toggle()
+        guard let session = activeSession, let folder = session.origin.localWorkingDirectory else { return }
+        session.terminal.toggle(workingDirectory: folder)
         if !session.terminal.isOpen { returnKeyboardToFocusedPane() }
     }
 

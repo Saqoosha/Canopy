@@ -7,9 +7,6 @@ private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "GhosttyRunt
 
 /// The one `ghostty_app_t` the GUI process owns, created the first time a
 /// terminal drawer opens. Every `GhosttyTerminalView` is a surface of it.
-///
-/// Ported from Sessylph's `GhosttyApp`, with the clipboard callbacks rewritten
-/// for the Ghostty 1.4 C API (MIME-typed reads and writes, explicit deny).
 /// Never touched by the daemon: it has no NSApplication and opens no drawer.
 @MainActor
 final class GhosttyRuntime {
@@ -21,14 +18,17 @@ final class GhosttyRuntime {
     private init() {}
 
     /// Creates the app on first use. Returns nil, and stays nil for the life
-    /// of the process, if libghostty refused to start.
+    /// of the process, after any failure.
     func ensureApp() -> ghostty_app_t? {
         if let app { return app }
-        guard !initFailed else { return nil }
+        guard !initFailed else {
+            logger.error("libghostty failed to start earlier in this process; no terminal")
+            return nil
+        }
         initFailed = true
 
-        // terminfo (`xterm-ghostty`) and shell integration resolve through
-        // this. Set before ghostty_init so the core reads it at startup.
+        // Resources (terminfo, shell integration, themes) resolve through this;
+        // set before ghostty_init.
         setenv("GHOSTTY_RESOURCES_DIR", GhosttyKitResources.directoryURL.appendingPathComponent("ghostty").path, 1)
 
         let result = ghostty_init(0, nil)
@@ -47,8 +47,7 @@ final class GhosttyRuntime {
                 MainActor.assumeIsolated { GhosttyRuntime.shared.tick() }
             }
         }
-        // Actions arrive from ghostty_app_tick, which runs on main (wakeup_cb
-        // hops there); Sessylph shipped on the same assumption.
+        // Actions only run on main: from the app tick and from surface calls.
         runtime.action_cb = { _, target, action in
             MainActor.assumeIsolated {
                 GhosttyRuntime.shared.handleAction(target: target, action: action)
@@ -57,15 +56,12 @@ final class GhosttyRuntime {
         runtime.read_clipboard_cb = { userdata, location, state, mimes, mimesLen, _ in
             GhosttyRuntime.readClipboard(userdata, location: location, state: state, mimes: mimes, mimesLen: mimesLen)
         }
-        // OSC 52 reads that policy says need confirmation: Canopy has no
-        // prompt for them, so they are refused.
+        // Every read that needs confirmation is refused: Canopy has no prompt.
         runtime.confirm_read_clipboard_cb = { userdata, _, state, _ in
             guard let surface = GhosttyRuntime.view(fromSurfaceUserdata: userdata)?.surface else { return }
             ghostty_surface_deny_clipboard_request(surface, state)
         }
         runtime.write_clipboard_cb = { _, location, content, len, confirm in
-            // Writes that need confirmation (OSC 52 from a program) are dropped
-            // for the same reason; copy from a selection never asks.
             guard !confirm, location == GHOSTTY_CLIPBOARD_STANDARD, let content, len > 0 else { return }
             var text: String?
             for i in 0..<len {
@@ -103,8 +99,7 @@ final class GhosttyRuntime {
 
     // MARK: - Config
 
-    /// Canopy's terminal settings. The user's own Ghostty config is NOT loaded:
-    /// the drawer matches Canopy's light palette whatever Ghostty is set to.
+    /// Canopy's terminal settings. The user's own Ghostty config is not loaded.
     private static func makeConfig() -> ghostty_config_t? {
         guard let config = ghostty_config_new() else {
             logger.error("ghostty_config_new returned nil")
@@ -114,7 +109,7 @@ final class GhosttyRuntime {
             "font-size = 12",
             // CoreText otherwise falls back to a Chinese serif for kana and kanji.
             "font-codepoint-map = U+3000-U+30FF,U+4E00-U+9FFF,U+F900-U+FAFF,U+FF00-U+FFEF=Hiragino Sans",
-            "theme = GitHub Light",
+            "theme = GitHub Light Default",
             "background = #ffffff",
             "foreground = #1f2328",
             "scrollback-limit = 10000000",
@@ -123,6 +118,11 @@ final class GhosttyRuntime {
             "confirm-close-surface = false",
             "copy-on-select = false",
             "mouse-scroll-multiplier = 1",
+            // No paste prompt, as in Terminal.app; fish wraps pastes in bracketed paste anyway.
+            "clipboard-paste-protection = false",
+            // Programs may copy (OSC 52) but never read the clipboard.
+            "clipboard-read = deny",
+            "clipboard-write = allow",
         ]
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("canopy-ghostty-\(getpid())", isDirectory: true)
         let file = dir.appendingPathComponent("config")
@@ -137,13 +137,16 @@ final class GhosttyRuntime {
         defer { try? FileManager.default.removeItem(at: dir) }
         ghostty_config_load_file(config, file.path)
         ghostty_config_finalize(config)
+        for i in 0..<ghostty_config_diagnostics_count(config) {
+            let diagnostic = ghostty_config_get_diagnostic(config, i)
+            logger.error("ghostty config: \(diagnostic.message.map { String(cString: $0) } ?? "?", privacy: .public)")
+        }
         return config
     }
 
     // MARK: - Callbacks
 
-    /// libghostty does not document which thread runs the clipboard and close
-    /// callbacks, so anything touching AppKit state goes through here.
+    /// libghostty does not document which thread runs the write and close callbacks.
     nonisolated private static func onMain(_ body: @escaping @MainActor () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated { body() }
@@ -163,8 +166,7 @@ final class GhosttyRuntime {
     }
 
     /// Serves `text/plain` from the general pasteboard; every other MIME type
-    /// reads as unavailable. Synchronous because the result says whether the
-    /// read started; NSPasteboard reads are safe off main.
+    /// reads as unavailable.
     nonisolated private static func readClipboard(
         _ userdata: UnsafeMutableRawPointer?,
         location: ghostty_clipboard_e,
@@ -179,7 +181,7 @@ final class GhosttyRuntime {
         let wantsText = (0..<mimesLen).contains { i in
             mimes?[i].map { String(cString: $0) == "text/plain" } ?? false
         }
-        guard wantsText, let text = NSPasteboard.general.string(forType: .string) else {
+        guard wantsText, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
             return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
         }
         let bytes = Array(text.utf8)
@@ -200,27 +202,26 @@ final class GhosttyRuntime {
         return GHOSTTY_CLIPBOARD_READ_STARTED
     }
 
+    /// A link a terminal program asked to open: web links only, since any
+    /// other scheme makes macOS ask which app should handle it.
+    nonisolated static func openableURL(_ string: String) -> URL? {
+        guard let url = URL(string: string), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+
     private func handleAction(target: ghostty_target_s, action: ghostty_action_s) -> Bool {
         switch action.tag {
         case GHOSTTY_ACTION_SET_TITLE:
             guard let view = view(from: target), let ptr = action.action.set_title.title else { return false }
             view.onTitleChange?(String(cString: ptr))
             return true
-        case GHOSTTY_ACTION_PWD:
-            guard let view = view(from: target), let ptr = action.action.pwd.pwd else { return false }
-            view.onPwdChange?(String(cString: ptr))
-            return true
         case GHOSTTY_ACTION_OPEN_URL:
             let open = action.action.open_url
             guard let ptr = open.url, open.len > 0 else { return false }
             let str = String(decoding: UnsafeRawBufferPointer(start: ptr, count: Int(open.len)), as: UTF8.self)
-            guard let url = URL(string: str), let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" else { return false }
+            guard let url = Self.openableURL(str) else { return false }
             NSWorkspace.shared.open(url)
-            return true
-        case GHOSTTY_ACTION_CLOSE_WINDOW, GHOSTTY_ACTION_SHOW_CHILD_EXITED:
-            guard let view = view(from: target) else { return false }
-            view.onProcessExit?()
             return true
         case GHOSTTY_ACTION_SCROLLBAR:
             guard let view = view(from: target) else { return false }

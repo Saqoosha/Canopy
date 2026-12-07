@@ -15,43 +15,63 @@ final class SessionTerminal {
     static let defaultHeight: CGFloat = 240
     static let minHeight: CGFloat = 80
 
-    var isOpen = false
+    private(set) var isOpen = false
     var height: CGFloat = SessionTerminal.defaultHeight
     /// The shell's title (OSC 0/2), shown in the drawer's header.
     var title: String?
     /// Set when libghostty would not start a surface; the drawer says so
-    /// instead of showing a blank box.
+    /// instead of showing a blank box. Cleared by the next open.
     private(set) var startFailed = false
-    /// Set by `toggle()` when opening, so the view takes the keyboard once it
-    /// is actually in a window. Consumed by `TerminalHost.makeNSView`.
-    @ObservationIgnored private var focusOnNextMount = false
 
     @ObservationIgnored private(set) var view: GhosttyTerminalView?
 
     nonisolated init() {}
 
-    func toggle() {
-        isOpen.toggle()
-        focusOnNextMount = isOpen
+    /// Ctrl+`, ignoring Caps Lock and key repeat.
+    nonisolated static func isToggleChord(modifiers: NSEvent.ModifierFlags, characters: String?, isRepeat: Bool) -> Bool {
+        !isRepeat
+            && modifiers.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .control
+            && characters == "`"
     }
 
-    func consumeFocusOnMount() -> Bool {
-        defer { focusOnNextMount = false }
-        return focusOnNextMount
+    /// Opens the drawer, starting a shell in `workingDirectory` if none is
+    /// running, with the keyboard in it; or hides it.
+    func toggle(workingDirectory: URL) {
+        if isOpen {
+            hide()
+            return
+        }
+        isOpen = true
+        startFailed = false
+        guard let view = ensureView(workingDirectory: workingDirectory) else {
+            startFailed = true
+            return
+        }
+        // Not focused now: the drawer mounts on the next SwiftUI pass.
+        view.focusWhenAttached = true
     }
 
-    /// The terminal view, starting the shell on first use.
-    func ensureView(workingDirectory: URL) -> GhosttyTerminalView? {
+    /// Hides the drawer; the shell keeps running.
+    func hide() {
+        isOpen = false
+        view?.focusWhenAttached = false
+    }
+
+    private func ensureView(workingDirectory: URL) -> GhosttyTerminalView? {
         if let view { return view }
         let view = GhosttyTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: height))
         view.onTitleChange = { [weak self] in self?.title = $0 }
-        // `exit` in the shell closes the drawer; the next open starts a new shell.
-        view.onProcessExit = { [weak self] in self?.close() }
-        guard view.createSurface(workingDirectory: workingDirectory.path) else {
-            startFailed = true
-            return nil
+        // `exit` in the shell closes the drawer; the next open starts a new
+        // shell. Deferred so the surface is not freed inside libghostty's own
+        // callback, and checked so a late exit cannot close a newer shell.
+        view.onProcessExit = { [weak self, weak view] in
+            DispatchQueue.main.async {
+                guard let self, let view, self.view === view else { return }
+                self.close()
+                SessionStore.shared?.returnKeyboardToFocusedPane()
+            }
         }
-        startFailed = false
+        guard view.createSurface(workingDirectory: workingDirectory.path) else { return nil }
         self.view = view
         return view
     }
@@ -67,12 +87,18 @@ final class SessionTerminal {
     }
 }
 
-/// The drawer under a session's webview: a drag handle, a one-line header,
-/// and the terminal.
+/// The drawer under a session's webview: a one-line header that drags to
+/// resize, and the terminal.
 struct TerminalDrawer: View {
     let terminal: SessionTerminal
     let workingDirectory: URL
+    /// The tallest the drawer may be, so the chat above keeps some room.
+    let maxHeight: CGFloat
     @State private var dragStartHeight: CGFloat?
+
+    private var shownHeight: CGFloat {
+        min(terminal.height, max(SessionTerminal.minHeight, maxHeight))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,22 +109,37 @@ struct TerminalDrawer: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.white)
             } else {
-                TerminalHost(terminal: terminal, workingDirectory: workingDirectory)
+                TerminalHost(terminal: terminal)
             }
         }
-        .frame(height: terminal.height)
+        .frame(height: shownHeight)
     }
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "terminal")
-            Text(terminal.title ?? workingDirectory.path.replacingOccurrences(
-                of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
+            HStack(spacing: 6) {
+                Image(systemName: "terminal")
+                Text(terminal.title ?? workingDirectory.path.replacingOccurrences(
+                    of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .pointerStyle(.frameResize(position: .top))
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartHeight ?? shownHeight
+                        dragStartHeight = start
+                        terminal.height = min(max(SessionTerminal.minHeight, start - value.translation.height),
+                                              max(SessionTerminal.minHeight, maxHeight))
+                    }
+                    .onEnded { _ in dragStartHeight = nil }
+            )
             Button {
-                terminal.toggle()
+                terminal.hide()
                 SessionStore.shared?.returnKeyboardToFocusedPane()
             } label: {
                 Image(systemName: "chevron.down")
@@ -120,19 +161,6 @@ struct TerminalDrawer: View {
         .frame(height: 22)
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .top) { Divider() }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    let start = dragStartHeight ?? terminal.height
-                    dragStartHeight = start
-                    terminal.height = max(SessionTerminal.minHeight, start - value.translation.height)
-                }
-                .onEnded { _ in dragStartHeight = nil }
-        )
-        .onHover { inside in
-            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-        }
     }
 }
 
@@ -141,19 +169,16 @@ struct TerminalDrawer: View {
 /// running while another session is in the pane.
 private struct TerminalHost: NSViewRepresentable {
     let terminal: SessionTerminal
-    let workingDirectory: URL
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.white.cgColor
-        if let view = terminal.ensureView(workingDirectory: workingDirectory) {
+        if let view = terminal.view {
             view.removeFromSuperview()
             view.frame = container.bounds
             view.autoresizingMask = [.width, .height]
             container.addSubview(view)
-            // Not focused here: the container is not in a window yet.
-            view.focusWhenAttached = terminal.consumeFocusOnMount()
         }
         return container
     }

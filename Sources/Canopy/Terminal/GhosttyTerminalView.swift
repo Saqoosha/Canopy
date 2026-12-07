@@ -5,16 +5,11 @@ import os.log
 private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "GhosttyTerminalView")
 
 /// One libghostty surface: a Metal-rendered terminal running the user's login
-/// shell. Ported from Sessylph's `GhosttyTerminalView` without its tmux and
-/// slash-command plumbing.
-///
-/// The surface (and the shell under it) lives as long as this view, so the
-/// owner — `SessionTerminal` — keeps the view across SwiftUI remounts and only
-/// reparents it.
+/// shell. The owner, `SessionTerminal`, keeps the view across SwiftUI remounts
+/// and only reparents it.
 @MainActor
 final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     var onTitleChange: ((String) -> Void)?
-    var onPwdChange: ((String) -> Void)?
     var onProcessExit: (() -> Void)?
     /// Take the keyboard the next time this view lands in a window.
     var focusWhenAttached = false
@@ -24,6 +19,7 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private var trackingArea: NSTrackingArea?
     /// Text from insertText() during interpretKeyEvents, consumed by keyDown.
     private var keyTextAccumulator: [String] = []
+    private var interpretingKeys = false
 
     private let scrollThumb = NSView()
     private var scrollHideTimer: Timer?
@@ -159,7 +155,9 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         guard let surface else { return }
         let hadMarkedText = hasMarkedText()
         keyTextAccumulator = []
+        interpretingKeys = true
         interpretKeyEvents([event])
+        interpretingKeys = false
 
         // IME committed: send the committed text, not the key.
         if hadMarkedText && !hasMarkedText() {
@@ -292,10 +290,20 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         guard let surface else { return }
         markedText.mutableString.setString("")
         ghostty_surface_preedit(surface, nil, 0)
+        let text: String
         if let s = string as? NSAttributedString {
-            keyTextAccumulator.append(s.string)
+            text = s.string
         } else if let s = string as? String {
-            keyTextAccumulator.append(s)
+            text = s
+        } else {
+            return
+        }
+        // A commit outside keyDown (an IME candidate clicked, the Character
+        // Viewer) has no key event to carry it.
+        if interpretingKeys {
+            keyTextAccumulator.append(text)
+        } else if !text.isEmpty {
+            text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
         }
     }
 

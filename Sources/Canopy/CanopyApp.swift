@@ -155,10 +155,8 @@ struct CanopyApp: App {
 
                 Divider()
 
-                // Ctrl+` as in VS Code. The shell starts in the session's
-                // folder, so a session on another machine has none.
-                // The key itself is handled by the Cmd+W monitor, which the
-                // webview cannot swallow; this shortcut is the menu's label.
+                // Ctrl+` as in VS Code. The key is handled by the Cmd+W
+                // monitor; this sets the menu's label.
                 Button("Toggle Terminal") {
                     sidebarStore.toggleFocusedPaneTerminal()
                 }
@@ -731,14 +729,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// windows. The monitor runs before responder-chain dispatch, so neither
     /// `performClose(_:)` nor the SwiftUI menu's keyEquivalent ever fires —
     /// we route the keystroke straight to our session/window logic.
-    /// Cmd+Shift+W (Close Window) is NOT consumed: only plain Cmd+W matches.
+    /// Cmd+Shift+W (Close Window) is NOT consumed.
     private func installCmdWMonitor() {
         guard cmdWMonitor == nil else { return }
         cmdWMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            // Ctrl+` (Toggle Terminal) never reaches the menu's key equivalent
-            // while the WKWebView holds focus, so it is routed here too.
-            if modifiers == .control, event.charactersIgnoringModifiers == "`",
+            // Ctrl+` (Toggle Terminal), whichever view holds the keyboard.
+            if SessionTerminal.isToggleChord(modifiers: event.modifierFlags,
+                                             characters: event.charactersIgnoringModifiers,
+                                             isRepeat: event.isARepeat),
                let window = event.window, isCanopyWindow(window),
                let store = SessionStore.shared, store.canToggleFocusedPaneTerminal {
                 store.toggleFocusedPaneTerminal()
