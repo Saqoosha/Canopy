@@ -115,6 +115,17 @@ enum SidebarLogicProbe {
             record("tabs: the answer is the extension's response shape",
                    inner?["requestId"] as? String == "q1"
                        && (inner?["response"] as? [String: Any])?["type"] as? String == "new_conversation_tab_response")
+            let acceptDiff: [String: Any] = ["type": "request", "requestId": "d1", "channelId": "c",
+                                             "request": ["type": "accept_diff", "channelId": "c", "filePath": "/f", "diffToken": "t"]]
+            let diffReply = (RemoteMirrorBridge.acceptDiffNotFound(requestId: "d1")["message"] as? [String: Any])
+            record("mirror: accept_diff is answered on the client as not found",
+                   RemoteMirrorBridge.acceptDiffRequestId(acceptDiff) == "d1"
+                       && diffReply?["requestId"] as? String == "d1"
+                       && (diffReply?["response"] as? [String: Any])?["type"] as? String == "accept_diff_response"
+                       && (diffReply?["response"] as? [String: Any])?["found"] as? Bool == false)
+            record("mirror: open_diff still goes to the host",
+                   RemoteMirrorBridge.acceptDiffRequestId(["type": "request", "requestId": "d2",
+                                                           "request": ["type": "open_diff"]]) == nil)
             record("tabs: a prefill cannot break out of its attribute",
                    WebViewContainer.htmlAttributeEscaped("a\"><script>&") == "a&quot;&gt;&lt;script&gt;&amp;")
             let badId: [String: Any] = ["type": "request", "requestId": "q4", "request": [
