@@ -1137,7 +1137,7 @@ final class SessionStore {
     /// handles those once the mount completes. Keeping the redundant call
     /// costs nothing and future-proofs against mount-timing rearrangement.
     /// Launcher panes are also skipped harmlessly.
-    private func makeFocusedPaneKeyResponder() {
+    private func makeFocusedPaneKeyResponder(overTerminal: Bool = false) {
         guard let pane = focusedPane,
               case .session(let id) = pane.content,
               let session = openSessions.first(where: { $0.id == id }),
@@ -1147,7 +1147,7 @@ final class SessionStore {
         // The pane-wide tap gesture lands here on every click, including a
         // click into this pane's own terminal drawer, which has just taken
         // first responder. Leave it there.
-        if let terminal = session.terminal.view, window.firstResponder === terminal { return }
+        if !overTerminal, let terminal = session.terminal.view, window.firstResponder === terminal { return }
         window.makeFirstResponder(webView)
     }
 
@@ -1168,7 +1168,7 @@ final class SessionStore {
     /// Give the focused pane's webview the keyboard, after its terminal drawer
     /// was hidden or closed.
     func returnKeyboardToFocusedPane() {
-        DispatchQueue.main.async { [weak self] in self?.makeFocusedPaneKeyResponder() }
+        DispatchQueue.main.async { [weak self] in self?.makeFocusedPaneKeyResponder(overTerminal: true) }
     }
 
     /// Put the caret in the focused pane's chat composer, at the DOM level.

@@ -159,16 +159,12 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         interpretKeyEvents([event])
         interpretingKeys = false
 
-        // IME committed: send the committed text, not the key.
-        if hadMarkedText && !hasMarkedText() {
-            let committed = keyTextAccumulator.joined()
-            if !committed.isEmpty {
-                committed.withCString { ghostty_surface_text(surface, $0, UInt(committed.utf8.count)) }
-            }
+        // The IME handled the key: send what it committed (it may also have
+        // started composing the next character), not the key itself.
+        if hadMarkedText || hasMarkedText() {
+            sendCommittedText(keyTextAccumulator.joined())
             return
         }
-        // IME still composing.
-        if hasMarkedText() { return }
 
         var key = keyEvent(event, action: event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
         let text = keyTextAccumulator.joined()
@@ -201,6 +197,27 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         let mods = Self.mods(event.modifierFlags)
         let pressed = mods.rawValue & mod != 0
         ghostty_surface_key(surface, keyEvent(event, action: pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE))
+    }
+
+    /// IME output goes in as typed text (a key event with no key), as in
+    /// Ghostty itself; `ghostty_surface_text` would make it a paste.
+    private func sendCommittedText(_ text: String) {
+        guard let surface, !text.isEmpty else { return }
+        var key = ghostty_input_key_s()
+        key.action = GHOSTTY_ACTION_PRESS
+        key.keycode = 0
+        key.mods = ghostty_input_mods_e(GHOSTTY_MODS_NONE.rawValue)
+        key.consumed_mods = ghostty_input_mods_e(GHOSTTY_MODS_NONE.rawValue)
+        text.withCString { ptr in
+            key.text = ptr
+            ghostty_surface_key(surface, key)
+        }
+    }
+
+    /// The shell has exited and the surface only shows Ghostty's exit message.
+    var processExited: Bool {
+        guard let surface else { return true }
+        return ghostty_surface_process_exited(surface)
     }
 
     private func keyEvent(_ event: NSEvent, action: ghostty_input_action_e) -> ghostty_input_key_s {
@@ -302,8 +319,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         // Viewer) has no key event to carry it.
         if interpretingKeys {
             keyTextAccumulator.append(text)
-        } else if !text.isEmpty {
-            text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
+        } else {
+            sendCommittedText(text)
         }
     }
 
@@ -378,7 +395,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard let surface,
               let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else { return false }
+              !urls.isEmpty,
+              // Typed in as a paste: a newline or control byte in a name could run a command.
+              !urls.contains(where: { $0.path.unicodeScalars.contains { $0.properties.generalCategory == .control } })
+        else { return false }
         let text = urls.map { "'" + $0.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
         text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
         return true

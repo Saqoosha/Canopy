@@ -20,7 +20,7 @@ final class SessionTerminal {
     /// The shell's title (OSC 0/2), shown in the drawer's header.
     var title: String?
     /// Set when libghostty would not start a surface; the drawer says so
-    /// instead of showing a blank box. Cleared by the next open.
+    /// instead of showing a blank box.
     private(set) var startFailed = false
 
     @ObservationIgnored private(set) var view: GhosttyTerminalView?
@@ -43,6 +43,8 @@ final class SessionTerminal {
         }
         isOpen = true
         startFailed = false
+        // A shell that exited at once leaves Ghostty's message and no close.
+        if view?.processExited == true { close(); isOpen = true }
         guard let view = ensureView(workingDirectory: workingDirectory) else {
             startFailed = true
             return
@@ -67,8 +69,9 @@ final class SessionTerminal {
         view.onProcessExit = { [weak self, weak view] in
             DispatchQueue.main.async {
                 guard let self, let view, self.view === view else { return }
+                let hadKeyboard = view.window?.firstResponder === view
                 self.close()
-                SessionStore.shared?.returnKeyboardToFocusedPane()
+                if hadKeyboard { SessionStore.shared?.returnKeyboardToFocusedPane() }
             }
         }
         guard view.createSurface(workingDirectory: workingDirectory.path) else { return nil }
@@ -133,8 +136,7 @@ struct TerminalDrawer: View {
                     .onChanged { value in
                         let start = dragStartHeight ?? shownHeight
                         dragStartHeight = start
-                        terminal.height = min(max(SessionTerminal.minHeight, start - value.translation.height),
-                                              max(SessionTerminal.minHeight, maxHeight))
+                        terminal.height = max(SessionTerminal.minHeight, start - value.translation.height)
                     }
                     .onEnded { _ in dragStartHeight = nil }
             )

@@ -80,7 +80,7 @@ struct SessionContainer: View {
 
                 if session.terminal.isOpen, let folder = session.origin.localWorkingDirectory {
                     TerminalDrawer(terminal: session.terminal, workingDirectory: folder,
-                                   maxHeight: paneHeight - 160)
+                                   maxHeight: paneHeight > 0 ? paneHeight - 160 : .infinity)
                 }
 
                 // Subagent activity is not rendered here: the extension draws

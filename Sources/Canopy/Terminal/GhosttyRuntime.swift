@@ -56,10 +56,20 @@ final class GhosttyRuntime {
         runtime.read_clipboard_cb = { userdata, location, state, mimes, mimesLen, _ in
             GhosttyRuntime.readClipboard(userdata, location: location, state: state, mimes: mimes, mimesLen: mimesLen)
         }
-        // Every read that needs confirmation is refused: Canopy has no prompt.
-        runtime.confirm_read_clipboard_cb = { userdata, _, state, _ in
-            guard let surface = GhosttyRuntime.view(fromSurfaceUserdata: userdata)?.surface else { return }
-            ghostty_surface_deny_clipboard_request(surface, state)
+        // A paste Ghostty finds unsafe (newlines without bracketed paste) is
+        // asked about; every other read that needs confirmation is refused.
+        runtime.confirm_read_clipboard_cb = { userdata, confirm, state, request in
+            guard let view = GhosttyRuntime.view(fromSurfaceUserdata: userdata), let surface = view.surface else { return }
+            guard request == GHOSTTY_CLIPBOARD_REQUEST_PASTE,
+                  let text = confirm.flatMap({ GhosttyRuntime.plainText(in: $0.pointee) }) else {
+                ghostty_surface_deny_clipboard_request(surface, state)
+                return
+            }
+            nonisolated(unsafe) let unsafeView = view
+            nonisolated(unsafe) let unsafeState = state
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { GhosttyRuntime.askToPaste(text, into: unsafeView, state: unsafeState) }
+            }
         }
         runtime.write_clipboard_cb = { _, location, content, len, confirm in
             guard !confirm, location == GHOSTTY_CLIPBOARD_STANDARD, let content, len > 0 else { return }
@@ -118,11 +128,10 @@ final class GhosttyRuntime {
             "confirm-close-surface = false",
             "copy-on-select = false",
             "mouse-scroll-multiplier = 1",
-            // No paste prompt, as in Terminal.app; fish wraps pastes in bracketed paste anyway.
-            "clipboard-paste-protection = false",
-            // Programs may copy (OSC 52) but never read the clipboard.
+            // Programs never read the clipboard (OSC 52). Their writes need
+            // confirmation, and write_clipboard_cb drops those.
             "clipboard-read = deny",
-            "clipboard-write = allow",
+            "clipboard-write = ask",
         ]
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("canopy-ghostty-\(getpid())", isDirectory: true)
         let file = dir.appendingPathComponent("config")
@@ -184,22 +193,65 @@ final class GhosttyRuntime {
         guard wantsText, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
             return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
         }
+        complete(surface, text: text, state: state, confirmed: false)
+        return GHOSTTY_CLIPBOARD_READ_STARTED
+    }
+
+    /// Completes a read with `text` as its only `text/plain` representation.
+    nonisolated private static func complete(
+        _ surface: ghostty_surface_t, text: String, state: UnsafeMutableRawPointer?, confirmed: Bool
+    ) {
         let bytes = Array(text.utf8)
         "text/plain".withCString { mime in
             bytes.withUnsafeBufferPointer { buf in
                 buf.withMemoryRebound(to: CChar.self) { cbuf in
                     var content = ghostty_clipboard_content_s(mime: mime, data: cbuf.baseAddress, len: cbuf.count)
                     withUnsafePointer(to: &content) { contentPtr in
-                        var complete = ghostty_clipboard_complete_s(
+                        var request = ghostty_clipboard_complete_s(
                             contents: contentPtr, contents_len: 1,
                             available: nil, available_len: 0,
-                            confirmed: false, remember: false)
-                        ghostty_surface_complete_clipboard_request(surface, &complete, state)
+                            confirmed: confirmed, remember: false)
+                        ghostty_surface_complete_clipboard_request(surface, &request, state)
                     }
                 }
             }
         }
-        return GHOSTTY_CLIPBOARD_READ_STARTED
+    }
+
+    /// The `text/plain` representation of a confirmation, copied out of
+    /// memory that is only valid during the callback.
+    nonisolated private static func plainText(in confirm: ghostty_clipboard_confirm_s) -> String? {
+        guard let contents = confirm.contents else { return nil }
+        for i in 0..<confirm.contents_len {
+            let item = contents[i]
+            guard let mime = item.mime, String(cString: mime) == "text/plain", let data = item.data, item.len > 0 else { continue }
+            return String(decoding: UnsafeRawBufferPointer(start: data, count: item.len), as: UTF8.self)
+        }
+        return nil
+    }
+
+    /// Asks before a multi-line paste; the answer completes or denies the
+    /// pending read. Nothing is answered if the surface ended meanwhile.
+    private static func askToPaste(_ text: String, into view: GhosttyTerminalView, state: UnsafeMutableRawPointer?) {
+        let alert = NSAlert()
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        alert.messageText = "Paste \(lines) lines into the terminal?"
+        alert.informativeText = String(text.prefix(400))
+        alert.addButton(withTitle: "Paste")
+        alert.addButton(withTitle: "Cancel")
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak view] response in
+            guard let surface = view?.surface else { return }
+            if response == .alertFirstButtonReturn {
+                complete(surface, text: text, state: state, confirmed: true)
+            } else {
+                ghostty_surface_deny_clipboard_request(surface, state)
+            }
+        }
+        if let window = view.window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
     }
 
     /// A link a terminal program asked to open: web links only, since any
