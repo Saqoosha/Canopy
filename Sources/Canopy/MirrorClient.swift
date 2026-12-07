@@ -216,7 +216,7 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
     }
 
     /// A page message: answered here (`answer`, plus `openTab` for a fork), or sent to the host (`forward`).
-    static func route(_ dict: [String: Any], answersTabs: Bool,
+    nonisolated static func route(_ dict: [String: Any], answersTabs: Bool,
                       answer: ([String: Any]) -> Void,
                       openTab: (ConversationTabRouting.NewTab) -> Void,
                       forward: ([String: Any]) -> Void) {

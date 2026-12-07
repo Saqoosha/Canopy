@@ -119,18 +119,17 @@ enum SidebarLogicProbe {
                                              "request": ["type": "accept_diff", "channelId": "c", "filePath": "/f", "diffToken": "t"]]
             var answered: [[String: Any]] = []
             var forwarded: [[String: Any]] = []
-            let routePage = { (dict: [String: Any]) in
-                RemoteMirrorBridge.route(dict, answersTabs: true, answer: { answered.append($0) },
-                                         openTab: { _ in }, forward: { forwarded.append($0) })
-            }
-            routePage(acceptDiff)
+            RemoteMirrorBridge.route(acceptDiff, answersTabs: true, answer: { answered.append($0) },
+                                     openTab: { _ in }, forward: { forwarded.append($0) })
             let diffReply = answered.first?["message"] as? [String: Any]
             record("mirror: accept_diff is answered on the client as not found, not sent to the host",
                    forwarded.isEmpty && answered.count == 1
                        && diffReply?["requestId"] as? String == "d1"
                        && (diffReply?["response"] as? [String: Any])?["type"] as? String == "accept_diff_response"
                        && (diffReply?["response"] as? [String: Any])?["found"] as? Bool == false)
-            routePage(["type": "request", "requestId": "d2", "request": ["type": "open_diff"]])
+            RemoteMirrorBridge.route(["type": "request", "requestId": "d2", "request": ["type": "open_diff"]],
+                                     answersTabs: true, answer: { answered.append($0) },
+                                     openTab: { _ in }, forward: { forwarded.append($0) })
             record("mirror: open_diff still goes to the host",
                    answered.count == 1 && forwarded.first?["requestId"] as? String == "d2")
             record("tabs: a prefill cannot break out of its attribute",
