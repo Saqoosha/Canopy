@@ -1099,6 +1099,11 @@ describe("workspace", () => {
     assert.equal(ws.workspaceFolders.length, 1);
   });
 
+  it("onWillSaveTextDocument is a subscribable event (open_diff reads it, CC 2.1.337)", () => {
+    const d = ws.onWillSaveTextDocument(() => {});
+    assert.equal(typeof d.dispose, "function");
+  });
+
   it("registerFileSystemProvider returns Disposable", () => {
     const d = ws.registerFileSystemProvider("scheme", {});
     assert.equal(typeof d.dispose, "function");

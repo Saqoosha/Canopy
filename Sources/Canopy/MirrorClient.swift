@@ -209,42 +209,12 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
         didReceive message: WKScriptMessage
     ) {
         guard let dict = message.body as? [String: Any] else { return }
-        Self.route(dict, answersTabs: onNewConversationTab != nil,
-                   answer: { [weak self] in self?.webView?.deliver($0) },
-                   openTab: { [weak self] in self?.onNewConversationTab?($0) },
-                   forward: { [weak self] in self?.sendJSONObject($0) })
-    }
-
-    /// A page message: answered here (`answer`, plus `openTab` for a fork), or sent to the host (`forward`).
-    nonisolated static func route(_ dict: [String: Any], answersTabs: Bool,
-                      answer: ([String: Any]) -> Void,
-                      openTab: (ConversationTabRouting.NewTab) -> Void,
-                      forward: ([String: Any]) -> Void) {
-        if answersTabs, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {
-            answer(ConversationTabRouting.response(kind: kind, requestId: requestId))
-            if let tab = ConversationTabRouting.newTab(dict) { openTab(tab) }
+        if let onNewConversationTab, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {
+            webView?.deliver(ConversationTabRouting.response(kind: kind, requestId: requestId))
+            if let tab = ConversationTabRouting.newTab(dict) { onNewConversationTab(tab) }
             return
         }
-        if let requestId = acceptDiffRequestId(dict) {
-            answer(acceptDiffNotFound(requestId: requestId))
-            return
-        }
-        forward(dict)
-    }
-
-    /// The id of an `accept_diff` request, or nil. Answered here with `found: false`, the page
-    /// accepts at once (`acceptFallback` in the 2.1.337 bundle) instead of waiting on the host;
-    /// a shim shows no diff editor, so there is no edited proposal to lose.
-    nonisolated static func acceptDiffRequestId(_ dict: [String: Any]) -> String? {
-        guard dict["type"] as? String == "request",
-              (dict["request"] as? [String: Any])?["type"] as? String == "accept_diff" else { return nil }
-        return dict["requestId"] as? String
-    }
-
-    nonisolated static func acceptDiffNotFound(requestId: String) -> [String: Any] {
-        ["type": "from-extension",
-         "message": ["type": "response", "requestId": requestId,
-                     "response": ["type": "accept_diff_response", "found": false]] as [String: Any]]
+        sendJSONObject(dict)
     }
 
     /// `.attached` is delivered at most once; one terminal outcome (`.refused` or `.dropped`) is delivered at most once, after which nothing more is.
