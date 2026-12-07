@@ -221,12 +221,9 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
         sendJSONObject(dict)
     }
 
-    /// The id of an `accept_diff` request, or nil. An Edit/Write "Yes" sends it and keeps the
-    /// card up until it is answered: `found: true` makes the page wait for the host's
-    /// `open_diff_response` (a network round trip, and with two clients the diff the host accepts
-    /// may be the other client's), `found: false` makes the page accept at once with the same
-    /// input and suggestions (`acceptFallback` in the 2.1.337 bundle). A shim has no diff editor
-    /// (`_workbench.diff` is a no-op), so the host's diff never holds an edit of its own.
+    /// The id of an `accept_diff` request, or nil. Answered here with `found: false`, the page
+    /// accepts at once (`acceptFallback` in the 2.1.337 bundle) instead of waiting on the host;
+    /// a shim shows no diff editor, so there is no edited proposal to lose.
     nonisolated static func acceptDiffRequestId(_ dict: [String: Any]) -> String? {
         guard dict["type"] as? String == "request",
               (dict["request"] as? [String: Any])?["type"] as? String == "accept_diff" else { return nil }
