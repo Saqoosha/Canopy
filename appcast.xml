@@ -6,6 +6,33 @@
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
         <item>
+            <title>3.36.0</title>
+            <pubDate>Tue, 08 Dec 2026 19:37:33 +0900</pubDate>
+            <link>https://github.com/Saqoosha/Canopy</link>
+            <sparkle:version>263</sparkle:version>
+            <sparkle:shortVersionString>3.36.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Features
+- Clicking the "Tab" pill next to a prompt suggestion now accepts the suggestion and sends it. Before, only the Tab key accepted it.
+
+### Bug Fixes
+- Another Mac's launcher now lists sessions whose worktree was removed when you browse that folder.
+- Closing or renaming sessions in quick succession no longer runs overlapping scans of all transcripts, which could stall git lookups (branch and worktree detection) until they timed out.
+
+### Changes
+- Sparkle updated to 2.10.1.
+]]></description>
+            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy-3.36.0.dmg" length="16522620" type="application/octet-stream" sparkle:edSignature="aHd4DNsaFdVUzsOxU1/prWxwV9+W+q6oTvDena6pFXUqZGMc32ZBfG0bRyGFYkPRHhTjQonPH+ctwFNoZAvyBA=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy263-262.delta" sparkle:deltaFrom="262" length="872998" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="LauRYx3AthOEkE5cv1M/NXl2slXRC3Ugc00KSecAtuowskHd1kxVM+Ie7yBFS43EoLn2mDQXVmJOzzmq2nApBQ=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy263-261.delta" sparkle:deltaFrom="261" length="875418" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="cVoM5h+rds5lQ6FpRH0HoDCFIkUbQ1XHTqxFn44xLreTxeFpDxv8XWnD8NMr1xe7xjcSUZOLAqK2m0IUcBjIDg=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy263-260.delta" sparkle:deltaFrom="260" length="991370" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="w0tn7EqWirSkXPuRvpE8kTxuCu0eTDA86HpXhQHvQZb3VOjqyXJkMJ/JcETI0tDesMsTQm8dOVNDDryvFZgmCA=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy263-259.delta" sparkle:deltaFrom="259" length="990562" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Qqol/p6hj5Iu4iZJ4c/VD24EqLZW4ACBSBq2GMGFWUPp/HWdLkaxULAxbM3knhV2yGt3dcJ0deeWoadgQyOaCQ=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.0/Canopy263-258.delta" sparkle:deltaFrom="258" length="7019914" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="EjUtCtsqqGNMUyHM1UBwkRTFbgEBVE6lzlGu+A/xWI/7wL0tlvjFjikA8C8PxKZL/79/YL1OxqbuGXjuXS2xCw=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>3.35.3</title>
             <pubDate>Tue, 08 Dec 2026 13:01:24 +0900</pubDate>
             <link>https://github.com/Saqoosha/Canopy</link>
@@ -43,26 +70,6 @@
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.2/Canopy261-258.delta" sparkle:deltaFrom="258" length="6914346" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="cY7eDIddOMDK/AGOqi5zRn7TkCMgO5eIkJSXEppwqK+xnzAj7uC8pG+nRbkhOZ5/RhSTp+ZqKje+NnTDgmzJBg=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.2/Canopy261-257.delta" sparkle:deltaFrom="257" length="6911726" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="NDR04K3zsDnl3bjgH2K42Eum9/Z94mqdqUzoq23HbuRDufn0xX8dlpUoadbFetwXvoKlcf58dMRnoL7jKggRBA=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.2/Canopy261-256.delta" sparkle:deltaFrom="256" length="6915138" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="65UA0l9npZY2D4P3gE83wmcb0DojX7gf54syBddgzd9sQMMrjcwTn2DDoZr0Xr2jbdYXGuk2ikxuF1V0ncP4DQ=="/>
-            </sparkle:deltas>
-        </item>
-        <item>
-            <title>3.35.1</title>
-            <pubDate>Mon, 07 Dec 2026 19:51:46 +0900</pubDate>
-            <link>https://github.com/Saqoosha/Canopy</link>
-            <sparkle:version>260</sparkle:version>
-            <sparkle:shortVersionString>3.35.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Bug Fixes
-- Approving an edit (Yes on an Edit or Write card) closes the card at once again. With Claude Code extension 2.1.337 the card stayed up for about 15 seconds after the click, in local and mirror panes alike.
-]]></description>
-            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy-3.35.1.dmg" length="16507292" type="application/octet-stream" sparkle:edSignature="1oSs7EYlrUz8j+cRVe9lDyAqlXhEiQcP5Dfkj59VLfcFB0DBWTR+WuhEO4N+J89v2g7PpMot25IjZxmpxyo4BA=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy260-259.delta" sparkle:deltaFrom="259" length="16238" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="KwyxD1LVwDBIXsmPB7kJZTen5TIv9jg6akfdMTlZODaq2ZYc05Y6U+S6dEZjWaVicw+ML/DXrnpF3kxhPcgLDg=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy260-258.delta" sparkle:deltaFrom="258" length="6860502" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="KjwHkt8vuplfnrkKO7MTPt4bv3dsMZREhVbY6BwI0hfkHZGg3xQgK25sWCjl/W66uWSYAuNyy2r1iNJuSMr2Dw=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy260-257.delta" sparkle:deltaFrom="257" length="6868066" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="z2M3uvlBTMWt0R341x8GqHXGT9tjICMNfR2qhuStyHSOPfV6V/xyxacYtiie0ZYU72U7JKMFf5s1r2k554pwCg=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy260-256.delta" sparkle:deltaFrom="256" length="6855746" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="vp9qHyHk21BB+Mv3LQ361n70tfERn7ht65szxY7Vf0F6nbDb4QDcC+bxDv6FOawZXDwFAKLG5iIG/CbjH9BKCw=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.35.1/Canopy260-255.delta" sparkle:deltaFrom="255" length="6857106" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="5Jfn7GA7NNrSp0N1cTAdjOplIptY1L7NzDds2HpE5QviSQiAABXGIwVmXIg3UwIz1dKyrzaE8QYoqVBf+ugkAQ=="/>
             </sparkle:deltas>
         </item>
         <item>
