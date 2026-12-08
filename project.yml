@@ -34,7 +34,7 @@ packages:
   # re-resolves on the next build.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.0
+    exactVersion: 2.10.1
   # libghostty (Ghostty's terminal engine: Metal renderer, input, PTY, surface
   # C API) as a prebuilt xcframework, for the per-session terminal drawer.
   # Upstream's surface API is unversioned, so treat every bump as a
