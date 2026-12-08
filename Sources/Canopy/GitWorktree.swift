@@ -343,6 +343,15 @@ enum GitWorktree {
         // immediate failure carrying git's own message on stderr. Nothing run
         // through here reads stdin.
         proc.standardInput = FileHandle.nullDevice
+        // canopyd runs from a LaunchAgent with PATH=/usr/bin:/bin:/usr/sbin:/sbin,
+        // so git could not find filters such as `git-lfs filter-process` installed
+        // by Homebrew, and `worktree add` in an LFS repo failed (studio, 2026-12-08).
+        var env = ProcessInfo.processInfo.environment
+        let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let existing = Set(currentPath.split(separator: ":").map(String.init))
+        let extraPaths = ["/opt/homebrew/bin", "/usr/local/bin"].filter { !existing.contains($0) }
+        if !extraPaths.isEmpty { env["PATH"] = (extraPaths + [currentPath]).joined(separator: ":") }
+        proc.environment = env
 
         let timedOut = TimeoutFlag()
         let reaped = TimeoutFlag()
