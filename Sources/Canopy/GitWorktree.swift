@@ -346,7 +346,8 @@ enum GitWorktree {
 
         let timedOut = TimeoutFlag()
         let reaped = TimeoutFlag()
-        let queue = DispatchQueue.global(qos: .utility)
+        // A/B on the probe, 2026-12-08: topLevel timed out 2/2 at .utility, 0/2 here; why is not known.
+        let queue = DispatchQueue.global(qos: .userInitiated)
         let watchdog = DispatchWorkItem { [weak proc] in
             guard let proc, !reaped.value, proc.isRunning else { return }
             timedOut.set()
