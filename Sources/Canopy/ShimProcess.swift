@@ -3935,13 +3935,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.permissionMode = mode
         }
 
-        // SSH does not report `openNewInTab`, so a fork still happens in place and
-        // reaches the extension. Start does not check the flag: it always sends
-        // `new_conversation_tab` with `task`, and the extension would open a panel
-        // this shim never shows. Answer that one here. A request with no `task`
-        // keeps going. The daemon's shim is not SSH (`remoteHost` nil); its panes
-        // already answer every tab on the GUI bridge, and a phone's request is left
-        // for the extension as before.
+        // SSH panes do not opt into tabs, but Start sends `new_conversation_tab` with
+        // `task` regardless (`ConversationTabRouting`). Answer those here; others keep going.
         if isPrimary, remoteHost != nil, let tab = ConversationTabRouting.submittedTask(dict), let session = boundSession {
             logger.notice("suggested task: ssh pane, \(tab.task?.count ?? 0, privacy: .public) chars")
             (sender ?? webView)?.deliver(ConversationTabRouting.response(kind: "new_conversation_tab", requestId: tab.requestId))

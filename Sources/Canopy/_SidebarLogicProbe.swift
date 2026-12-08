@@ -123,9 +123,9 @@ enum SidebarLogicProbe {
                    ConversationTabRouting.answeredRequest(badId) != nil && ConversationTabRouting.newTab(badId) == nil)
             let taskReq: [String: Any] = ["type": "request", "requestId": "q5", "request": [
                 "type": "new_conversation_tab", "task": "  do the thing  "]]
-            record("tabs: a suggested task is read, trimmed, and submitted",
-                   ConversationTabRouting.newTab(taskReq) == .init(requestId: "q5", sessionId: nil, initialPrompt: nil, task: "do the thing")
-                       && ConversationTabRouting.submittedTask(taskReq)?.task == "do the thing")
+            record("tabs: a suggested task is read as sent, and answered here",
+                   ConversationTabRouting.newTab(taskReq) == .init(requestId: "q5", sessionId: nil, initialPrompt: nil, task: "  do the thing  ")
+                       && ConversationTabRouting.submittedTask(taskReq)?.task == "  do the thing  ")
             let blankTask: [String: Any] = ["type": "request", "requestId": "q6", "request": [
                 "type": "new_conversation_tab", "task": "  \n"]]
             record("tabs: a blank task is not one",
@@ -135,7 +135,7 @@ enum SidebarLogicProbe {
                 "type": "new_conversation_tab", "sessionId": "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11", "initialPrompt": "edit me", "task": "do the thing"]]
             record("tabs: a fork keeps its prefill and does not submit a task",
                    ConversationTabRouting.newTab(forkAndTask) == .init(requestId: "q7", sessionId: "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11",
-                                                                      initialPrompt: "edit me", task: "do the thing")
+                                                                      initialPrompt: "edit me", task: nil)
                        && ConversationTabRouting.submittedTask(forkAndTask) == nil
                        && ConversationTabRouting.submittedTask(fork) == nil)
             let start = ConversationTabRouting.startTaskFrame(prompt: "do the thing")
@@ -162,7 +162,7 @@ enum SidebarLogicProbe {
             record("tabs: init delivers the suggested task once",
                    taken == "do the thing" && parked == nil && takenAgain == nil)
             let taskId = "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11"
-            record("tabs: a mirror task starts a fresh session whose prompt is sent, not prefilled",
+            record("tabs: a mirror task plans a fresh session with the task, no prefill",
                    ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), hostCwd: "/srv/app")
                        == .fresh(cwd: "/srv/app", prefill: nil, task: "do the thing"))
             record("tabs: a mirror task with no folder opens nothing",
@@ -170,6 +170,11 @@ enum SidebarLogicProbe {
             record("tabs: a mirror fork prefills and does not submit a task",
                    ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: taskId, initialPrompt: "edit me", task: "do the thing"), hostCwd: "/srv/app")
                        == .fork(sessionId: taskId, prefill: "edit me"))
+            record("tabs: a mirror fork needs no folder, and a fresh one keeps its prefill",
+                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: taskId, initialPrompt: nil, task: nil), hostCwd: nil)
+                       == .fork(sessionId: taskId, prefill: nil)
+                       && ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: "edit me", task: nil), hostCwd: "/srv/app")
+                       == .fresh(cwd: "/srv/app", prefill: "edit me", task: nil))
             let page = WebViewContainer.entryHTML(resumeSessionId: nil, includeKeychainAuth: false,
                                                   initialPrompt: "a\"b") { $0 }
             record("tabs: the entry page carries the prefill, escaped",
@@ -319,19 +324,21 @@ enum SidebarLogicProbe {
                        && started?.model == "m",
                    "\(String(describing: taskMount))")
             let forkTaskId = UUID().uuidString
-            let forkTask = store.openConversationTab(.init(requestId: "q", sessionId: forkTaskId, initialPrompt: "edit me", task: "do the thing"), from: source)
+            let forkTaskRequest: [String: Any] = ["type": "request", "requestId": "q", "request": [
+                "type": "new_conversation_tab", "sessionId": forkTaskId, "initialPrompt": "edit me", "task": "do the thing"]]
+            let forkTask = ConversationTabRouting.newTab(forkTaskRequest).flatMap { store.openConversationTab($0, from: source) }
             record("tabs: a fork that also carries a task still prefills and does not submit it",
                    forkTask?.resumeId == forkTaskId && forkTask?.composerPrefill == "edit me" && forkTask?.pendingStartTask == nil
                        && forkTask?.permissionMode == sourceMode)
             let remote = OpenSession(origin: .remote(host: "studio", path: URL(fileURLWithPath: "/srv/app")),
                                      resumeId: UUID().uuidString, title: "SSH", project: "studio:app", status: .live,
-                                     permissionMode: sourceMode, model: "m", claudeAccount: account)
+                                     permissionMode: sourceMode, model: "m")
             let ssh = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), from: remote)
             record("tabs: an ssh suggested task opens another pane on that host and submits",
                    ssh?.origin.remoteHost == "studio" && ssh?.origin.workingDirectory.path == "/srv/app"
                        && ssh?.pendingStartTask == "do the thing" && ssh?.composerPrefill == nil
                        && ssh?.pendingInitialPrompt == nil && ssh?.model == "m"
-                       && ssh?.claudeAccount?.id == "acct-fork" && ssh?.permissionMode == defaultMode
+                       && ssh?.claudeAccount == nil && ssh?.permissionMode == defaultMode
                        && ssh?.resumeIdIsExistingTranscript == false)
         }
 

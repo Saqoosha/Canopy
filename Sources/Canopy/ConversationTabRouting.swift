@@ -11,16 +11,11 @@ import Foundation
 /// a pane that opts in sets the flag in the host state sent to the page and
 /// answers both requests itself, before they reach the session.
 ///
-/// Extension 2.1.339's suggested task is the exception that does not check the
-/// flag. Start calls `startNewConversationTab(undefined, undefined, undefined, prompt)`,
-/// so the request is `new_conversation_tab` with a `task` and no session id
-/// even on a pane that still forks in place. The extension then runs
-/// `claude-vscode.editor.open` and, on the new panel, `notifyStartTask`, which
-/// waits for that panel's own client and sends `{type:"start_task", prompt}`.
-/// The page queues that until its boot session exists and sends the prompt
-/// (`author: "pressed"`). A shim panel is never shown, so its client never
-/// readies and the task is dropped. A pane answers a request that carries a
-/// `task` itself — SSH included, which does not otherwise opt into tabs —
+/// Extension 2.1.339's suggested task ignores the flag: Start always sends
+/// `new_conversation_tab` with a `task`, and the extension delivers it with
+/// `notifyStartTask` (`{type:"start_task", prompt}`) to a new panel the shim never
+/// shows. The page holds `start_task` until its boot session exists, then sends
+/// the prompt. So a pane answers a request carrying `task` itself (SSH included),
 /// opens a new conversation, and delivers `start_task` when that page sends `init`.
 enum ConversationTabRouting {
     struct NewTab: Equatable {
@@ -29,13 +24,9 @@ enum ConversationTabRouting {
         let sessionId: String?
         /// Text for the new conversation's composer, not sent.
         let initialPrompt: String?
-        /// A suggested task's prompt (extension 2.1.339). Submitted as the new
-        /// session's first message, and only when `sessionId` is nil: the
-        /// extension reads `task` only for `windowHasNewLook && sessionId === undefined`.
+        /// A suggested task's prompt, sent as the new session's first message.
+        /// Nil on a fork, as the extension ignores `task` when there is a session id.
         let task: String?
-
-        /// Start on a suggested task: a fresh conversation whose first message is `task`.
-        var submitsTask: Bool { sessionId == nil && task != nil }
     }
 
     /// What a pane on another Mac asks that Mac to start.
@@ -99,16 +90,14 @@ enum ConversationTabRouting {
         if let sessionId, UUID(uuidString: sessionId) == nil { return nil }
         let prompt = (request["initialPrompt"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let task = (request["task"] as? String).flatMap { text in
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sessionId != nil ? nil : text
         }
         return NewTab(requestId: requestId, sessionId: sessionId, initialPrompt: prompt, task: task)
     }
 
-    /// A suggested task this pane should open itself, or nil. A fork's session id
-    /// drops `task`, matching the extension.
+    /// A suggested task this pane should open itself, or nil.
     static func submittedTask(_ dict: [String: Any]) -> NewTab? {
-        guard let tab = newTab(dict), tab.submitsTask else { return nil }
+        guard let tab = newTab(dict), tab.task != nil else { return nil }
         return tab
     }
 
@@ -142,8 +131,7 @@ enum ConversationTabRouting {
          ] as [String: Any]]
     }
 
-    /// The page's `init`: its message listener is up and its boot session is not,
-    /// which is when `start_task` has to be waiting.
+    /// The page's `init`: the first message showing its listener is up.
     static func consumesStartTask(_ message: [String: Any]) -> Bool {
         message["type"] as? String == "request"
             && (message["request"] as? [String: Any])?["type"] as? String == "init"

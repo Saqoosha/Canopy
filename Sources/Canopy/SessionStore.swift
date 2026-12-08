@@ -1496,7 +1496,7 @@ final class SessionStore {
     /// as the extension does; a new conversation starts in the default one, as it did in place.
     /// An id that is already open is shown, not opened again or retitled. A source on another
     /// Mac is asked to resume the fork, or start the new one in `hostCwd`; nil when that is unknown.
-    /// A suggested task (`tab.submitsTask`) is that new conversation with the prompt submitted,
+    /// A suggested task (`tab.task`) is that new conversation with the prompt submitted,
     /// not prefilled. An SSH source opens another SSH pane on the same host; its shim stays here.
     @discardableResult
     func openConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
@@ -1530,7 +1530,7 @@ final class SessionStore {
             target: .newPane,
             composerPrefill: tab.initialPrompt,
             settingsOf: source,
-            pendingStartTask: tab.submitsTask ? tab.task : nil
+            pendingStartTask: tab.task
         )
         logger.notice("openConversationTab: \(tab.sessionId == nil ? "new" : "fork", privacy: .public), prefill \(tab.initialPrompt?.count ?? 0, privacy: .public) chars, task \(tab.task?.count ?? 0, privacy: .public) chars")
         return session
