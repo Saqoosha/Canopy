@@ -463,6 +463,7 @@ struct WebViewContainer: NSViewRepresentable {
             (ImagePreviewScript.javascript, true),
             (InputWidthProbe.javascript, false),
             (ScrollPreserveScript.javascript, false),
+            (SuggestionPillScript.javascript, false),
         ]
     }
 
