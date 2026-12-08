@@ -2623,15 +2623,54 @@ final class SessionStore {
 
     // MARK: - Refresh
 
-    /// Reload the local JSONL list. Cheap (parses headers only). The
-    /// teleported-from map is loaded separately so the recents list isn't
-    /// blocked behind it on slow disks.
+    /// The loop that runs `loadRecents` passes; nil when none is running.
+    private var recentsRefresh: Task<Void, Never>?
+    /// A caller arrived during the current pass, so the loop runs another.
+    private var recentsRefreshAgain = false
+    /// True when any caller of the pending pass asked to warm the search index.
+    private var recentsWarmRequested = false
+    #if DEBUG
+    /// Replaces `loadRecents` in the probe, which must not scan the real transcripts.
+    var _probeRecentsLoad: ((_ warmSearchIndex: Bool) async -> Void)?
+    #endif
+
+    /// Reload the local JSONL list and the teleported-from map.
+    ///
+    /// One pass runs at a time. Each pass is a full scan of
+    /// `~/.claude/projects` on the cooperative pool, and `closeSession` and
+    /// `commitRename` fire this unawaited: ten overlapping passes over a
+    /// 15 GB folder filled all ten cooperative threads, and
+    /// `GitWorktree.runCommand`'s utility-QoS helpers got no thread until
+    /// their 13 s bound (`sample(1)`, 2026-12-08). A call during a pass
+    /// queues one more pass and returns after it, so an awaiting caller
+    /// still gets a scan that started after its call; any number of calls
+    /// during one pass share that next pass.
     func refreshRecents(warmSearchIndex: Bool = true) async {
-        // The probe's `closeSession` and `commitRename` calls fire this
-        // unawaited, and each run scans the developer's real
-        // `~/.claude/projects`. Ten of them at once filled every cooperative
-        // thread, so `GitWorktree.runCommand`'s utility-QoS helpers got no
-        // thread and `topLevel` timed out (`sample`, 2026-12-08).
+        recentsWarmRequested = recentsWarmRequested || warmSearchIndex
+        if let running = recentsRefresh {
+            recentsRefreshAgain = true
+            await running.value
+            return
+        }
+        let task = Task { @MainActor in
+            repeat {
+                recentsRefreshAgain = false
+                let warm = recentsWarmRequested
+                recentsWarmRequested = false
+                #if DEBUG
+                if let fake = _probeRecentsLoad { await fake(warm); continue }
+                #endif
+                await loadRecents(warmSearchIndex: warm)
+            } while recentsRefreshAgain
+            recentsRefresh = nil
+        }
+        recentsRefresh = task
+        await task.value
+    }
+
+    /// One pass of `refreshRecents`. The teleported-from map is loaded
+    /// separately so the recents list isn't blocked behind it on slow disks.
+    private func loadRecents(warmSearchIndex: Bool) async {
         #if DEBUG
         guard ProcessInfo.processInfo.environment["CANOPY_RUN_LOGIC_PROBE"] != "1" else { return }
         #endif

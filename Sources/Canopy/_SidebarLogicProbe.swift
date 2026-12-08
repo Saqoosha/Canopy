@@ -17111,6 +17111,49 @@ enum SidebarLogicProbe {
             record("user settings file: setup failed", false, "\(error)")
         }
 
+        // refreshRecents: one pass at a time; calls during a pass share one more.
+        do {
+            final class Passes {
+                var warm: [Bool] = []
+                var held: [CheckedContinuation<Void, Never>] = []
+                var returned = 0
+            }
+            let p = Passes()
+            let store = SessionStore()
+            store._probeRecentsLoad = { warm in
+                p.warm.append(warm)
+                await withCheckedContinuation { p.held.append($0) }
+            }
+            func pump(until done: () -> Bool) {
+                let deadline = Date().addingTimeInterval(5)
+                while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            }
+            func call(warm: Bool) {
+                Task { @MainActor in await store.refreshRecents(warmSearchIndex: warm); p.returned += 1 }
+            }
+            call(warm: false)
+            pump { p.held.count == 1 }
+            call(warm: false); call(warm: true); call(warm: false)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let overlapped = p.warm.count
+            if !p.held.isEmpty { p.held.removeFirst().resume() }
+            pump { p.held.count == 1 }
+            let returnedBeforeRerun = p.returned
+            if !p.held.isEmpty { p.held.removeFirst().resume() }
+            pump { p.returned == 4 }
+            record("refresh recents: calls during a pass share one more pass, and warm if any of them asked",
+                   overlapped == 1 && p.warm == [false, true] && p.returned == 4,
+                   "overlapped=\(overlapped) warm=\(p.warm) returned=\(p.returned)")
+            record("refresh recents: a caller during a pass returns only after the pass that started after it",
+                   returnedBeforeRerun == 0, "returnedBeforeRerun=\(returnedBeforeRerun)")
+            call(warm: false)
+            pump { p.held.count == 1 }
+            if !p.held.isEmpty { p.held.removeFirst().resume() }
+            pump { p.returned == 5 }
+            record("refresh recents: a call after the loop ended starts a new pass",
+                   p.warm == [false, true, false] && p.returned == 5, "warm=\(p.warm) returned=\(p.returned)")
+        }
+
         // open_file staysLocal (CC 2.1.335's broken-settings "Open file" link).
         do {
             let fm = FileManager.default
