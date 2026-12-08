@@ -10,6 +10,13 @@ import Foundation
 /// the webview send `rename_tab`, whose title the shim would put on the row. So
 /// a pane that opts in sets the flag in the host state sent to the page and
 /// answers both requests itself, before they reach the session.
+///
+/// Extension 2.1.339's suggested task ignores the flag: Start always sends
+/// `new_conversation_tab` with a `task`, and the extension delivers it with
+/// `notifyStartTask` (`{type:"start_task", prompt}`) to a new panel the shim never
+/// shows. The page holds `start_task` until its boot session exists, then sends
+/// the prompt. So a pane answers a request carrying `task` itself (SSH included),
+/// opens a new conversation, and delivers `start_task` when that page sends `init`.
 enum ConversationTabRouting {
     struct NewTab: Equatable {
         let requestId: String
@@ -17,6 +24,15 @@ enum ConversationTabRouting {
         let sessionId: String?
         /// Text for the new conversation's composer, not sent.
         let initialPrompt: String?
+        /// A suggested task's prompt, sent as the new session's first message.
+        /// Nil on a fork, as the extension ignores `task` when there is a session id.
+        let task: String?
+    }
+
+    /// What a pane on another Mac asks that Mac to start.
+    enum MirrorTabPlan: Equatable {
+        case fork(sessionId: String, prefill: String?)
+        case fresh(cwd: String, prefill: String?, task: String?)
     }
 
     /// Request kinds answered here and never forwarded.
@@ -73,7 +89,16 @@ enum ConversationTabRouting {
         let sessionId = request["sessionId"] as? String
         if let sessionId, UUID(uuidString: sessionId) == nil { return nil }
         let prompt = (request["initialPrompt"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return NewTab(requestId: requestId, sessionId: sessionId, initialPrompt: prompt)
+        let task = (request["task"] as? String).flatMap { text in
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sessionId != nil ? nil : text
+        }
+        return NewTab(requestId: requestId, sessionId: sessionId, initialPrompt: prompt, task: task)
+    }
+
+    /// A suggested task this pane should open itself, or nil.
+    static func submittedTask(_ dict: [String: Any]) -> NewTab? {
+        guard let tab = newTab(dict), tab.task != nil else { return nil }
+        return tab
     }
 
     /// The frame that answers request `requestId` of `kind`, as the extension would.
@@ -81,5 +106,43 @@ enum ConversationTabRouting {
         ["type": "from-extension",
          "message": ["type": "response", "requestId": requestId,
                      "response": ["type": kind + "_response"]] as [String: Any]]
+    }
+
+    /// How a mirror pane's tab is opened on the other Mac. Nil when a fresh
+    /// conversation has no folder yet (`hostCwd` arrives with the page's host state).
+    static func mirrorTabPlan(_ tab: NewTab, hostCwd: String?) -> MirrorTabPlan? {
+        if let sessionId = tab.sessionId {
+            return .fork(sessionId: sessionId, prefill: tab.initialPrompt)
+        }
+        guard let hostCwd else { return nil }
+        return .fresh(cwd: hostCwd, prefill: tab.initialPrompt, task: tab.task)
+    }
+
+    /// The page frame for `notifyStartTask`: `{type:"start_task", prompt}` inside
+    /// the `from-extension` envelope `sendToWebView` would have added. The page
+    /// queues it until its boot session exists, then sends the prompt.
+    static func startTaskFrame(prompt: String) -> [String: Any] {
+        ["type": "from-extension",
+         "message": [
+            "type": "request",
+            "channelId": "",
+            "requestId": "",
+            "request": ["type": "start_task", "prompt": prompt],
+         ] as [String: Any]]
+    }
+
+    /// The page's `init`: the first message showing its listener is up.
+    static func consumesStartTask(_ message: [String: Any]) -> Bool {
+        message["type"] as? String == "request"
+            && (message["request"] as? [String: Any])?["type"] as? String == "init"
+    }
+
+    /// Take a parked suggested task when `message` is the page's `init`.
+    /// `canDeliver` false leaves `pending` in place. A second `init` returns nil:
+    /// the page would send the prompt again.
+    static func takeStartTask(pending: inout String?, message: [String: Any], canDeliver: Bool) -> String? {
+        guard canDeliver, consumesStartTask(message), let prompt = pending else { return nil }
+        pending = nil
+        return prompt
     }
 }

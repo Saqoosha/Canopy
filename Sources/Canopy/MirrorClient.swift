@@ -24,6 +24,8 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
     private(set) var hostCwd: String?
     /// Takes the composer text for the page this bridge loads (`data-initial-prompt`).
     var takeComposerPrefill: (() -> String?)?
+    /// Delivers a parked suggested task when the page sends `init`.
+    var deliverPendingStartTask: (([String: Any]) -> Void)?
     /// Set by the daemon's `daemon_restarting`: the next drop may re-attach on its own.
     private(set) var expectsRestart = false
     /// Set by `ShimProcess.sessionRestartingFrameType`: the host restarted this session in place
@@ -214,6 +216,7 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
             if let tab = ConversationTabRouting.newTab(dict) { onNewConversationTab(tab) }
             return
         }
+        deliverPendingStartTask?(dict)
         sendJSONObject(dict)
     }
 
