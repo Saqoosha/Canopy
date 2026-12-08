@@ -2276,6 +2276,14 @@ enum SidebarLogicProbe {
             record("mirror recents: a folder's reply keeps open sessions and the every-folder list drops them",
                    MirrorRecents.listed(rows, cwd: "/x", open: ["open"], hidden: ["hidden"]).map(\.id) == ["open", "plain"]
                        && MirrorRecents.listed(rows, cwd: nil, open: ["open"], hidden: ["hidden"]).map(\.id) == ["plain"])
+            let now = Date()
+            let own = SessionEntry(id: "own", title: "t", timestamp: now.addingTimeInterval(-60), projectDirectory: URL(fileURLWithPath: "/r/app"))
+            var rescuedRow = SessionEntry(id: "rescued", title: "t", timestamp: now, projectDirectory: URL(fileURLWithPath: "/r/app/.claude/worktrees/gone"))
+            rescuedRow.rescueCheckout = URL(fileURLWithPath: "/r/app")
+            var elsewhere = SessionEntry(id: "elsewhere", title: "t", timestamp: now, projectDirectory: URL(fileURLWithPath: "/r/other/.claude/worktrees/gone"))
+            elsewhere.rescueCheckout = URL(fileURLWithPath: "/r/other")
+            record("mirror recents: a folder's reply adds its removed worktrees' sessions, newest first (#403)",
+                   MirrorRecents.withRescued([own], recents: [own, rescuedRow, elsewhere], cwd: "/r/app/").map(\.id) == ["rescued", "own"])
             let folderFixture = URL(fileURLWithPath: "/tmp/canopy-probe-folder-\(UUID().uuidString)")
             let folderTranscripts = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
                 .appendingPathComponent(ClaudeSessionHistory.encodedFolderCandidates(for: folderFixture.path)[0])

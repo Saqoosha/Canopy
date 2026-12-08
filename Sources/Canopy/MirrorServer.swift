@@ -588,7 +588,7 @@ final class MirrorConnection: MirrorSink {
                                                         excluding: hidden)
             }.value
             guard let self, !self.cleanedUp else { return }
-            self.sendRecents(candidates: entries, cwd: cwd)
+            self.sendRecents(candidates: MirrorRecents.withRescued(entries, recents: self.store.recents, cwd: cwd), cwd: cwd)
         }
     }
 

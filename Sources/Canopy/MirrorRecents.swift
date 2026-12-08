@@ -61,6 +61,19 @@ struct MirrorRecents: Equatable {
         candidates.filter { $0.canOpen && (cwd != nil || !open.contains($0.id)) && !hidden.contains($0.id) }
     }
 
+    /// A folder's own sessions plus the Recents rows of its removed worktrees (`rescueCheckout`),
+    /// newest first. Those transcripts are filed under the dead worktree's folder, so reading
+    /// `cwd`'s folder misses them, and a removed folder cannot be picked (#403).
+    static func withRescued(_ folderSessions: [SessionEntry], recents: [SessionEntry], cwd: String) -> [SessionEntry] {
+        let target = URL(fileURLWithPath: cwd).standardizedFileURL.path
+        let have = Set(folderSessions.map(\.id))
+        let rescued = recents.filter {
+            $0.rescueCheckout?.standardizedFileURL.path == target && !have.contains($0.id)
+        }
+        guard !rescued.isEmpty else { return folderSessions }
+        return Array((folderSessions + rescued).sorted { $0.timestamp > $1.timestamp }.prefix(maxSessions))
+    }
+
     static func requestPayload(token: String, cwd: String?) -> [String: Any] {
         var request = ["type": listType, "token": token]
         if let cwd { request["cwd"] = cwd }
