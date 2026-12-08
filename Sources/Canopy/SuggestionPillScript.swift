@@ -43,14 +43,12 @@ enum SuggestionPillScript {
         const { composer } = hit;
         e.preventDefault();
         e.stopImmediatePropagation();
-        const accepted = !composer.dispatchEvent(new KeyboardEvent('keydown', {
+        composer.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true,
         }));
-        if (!accepted) {
-          console.warn('[canopy] suggestion pill: the composer did not take the Tab');
-          return;
-        }
-        // The send button enables once React has rendered the accepted text.
+        if (pointing) { pointing.style.cursor = ''; pointing = null; }
+        // The pill shows only on an empty composer, so text there is the
+        // accepted suggestion; the send button enables once React renders it.
         // While a turn runs the same button is Stop, so check its label too.
         const deadline = Date.now() + 1000;
         (function send() {
@@ -61,8 +59,9 @@ enum SuggestionPillScript {
           } else if (Date.now() < deadline) {
             setTimeout(send, 16);
           } else {
-            console.warn('[canopy] suggestion pill: accepted but not sent: '
-              + (!button ? 'no submit button' : button.disabled ? 'submit disabled'
+            console.warn('[canopy] suggestion pill: not sent: '
+              + (!composer.textContent.trim() ? 'suggestion not accepted'
+                : !button ? 'no submit button' : button.disabled ? 'submit disabled'
                 : 'submit is ' + button.getAttribute('aria-label')));
           }
         })();
