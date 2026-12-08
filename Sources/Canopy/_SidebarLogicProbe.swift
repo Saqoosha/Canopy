@@ -17155,14 +17155,17 @@ enum SidebarLogicProbe {
             settleCalls()
             let overlapped = p.warm.count
             finishPass()
+            pump { p.returned.count >= 2 }
             let afterPass1 = p.returned.sorted()
             pump { p.held.count == 1 }
             call("late", warm: false)
             settleCalls()
             finishPass()
+            pump { p.returned.count >= 5 }
             let afterPass2 = p.returned.sorted()
             pump { p.held.count == 1 }
             finishPass()
+            pump { p.returned.count >= 6 }
             record("refresh recents: calls during a pass share one more pass, and warm if any of them asked",
                    overlapped == 1 && p.warm == [false, true, false], "overlapped=\(overlapped) warm=\(p.warm)")
             record("refresh recents: the first caller and a newerPass:false caller return when the running pass ends",
@@ -17173,6 +17176,7 @@ enum SidebarLogicProbe {
             call("again", warm: false)
             pump { p.held.count == 1 }
             finishPass()
+            pump { p.returned.count >= 7 }
             record("refresh recents: a call after the loop ended starts a new pass",
                    p.warm == [false, true, false, false] && p.returned.last == "again",
                    "warm=\(p.warm) returned=\(p.returned)")

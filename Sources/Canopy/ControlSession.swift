@@ -455,7 +455,7 @@ final class ControlSession {
                     if store.recents.isEmpty {
                         await store.refreshRecents(warmSearchIndex: false, newerPass: false)
                     } else {
-                        Task { await store.refreshRecents(warmSearchIndex: false) }
+                        Task { await store.refreshRecents(warmSearchIndex: false, newerPass: false) }
                     }
                     entries = store.recents
                 }
