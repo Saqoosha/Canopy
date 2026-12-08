@@ -463,6 +463,7 @@ enum GitCloner {
                     process.executableURL = URL(fileURLWithPath: executable)
                     process.arguments = args
                     process.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+                    process.environment = GitWorktree.environmentWithHomebrewPath()
 
                     let stderrPipe = Pipe()
                     let stdoutPipe = Pipe()
