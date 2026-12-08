@@ -625,6 +625,7 @@ function createWorkspace({ cwd, settingsPath, extensionPackageJson, canopySettin
     },
 
     textDocuments: [],
+    notebookDocuments: [],
     workspaceFile: undefined,
     rootPath: cwd,
 

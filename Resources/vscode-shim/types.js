@@ -274,7 +274,7 @@ class TabInputWebview {
   }
 }
 
-// No shim tab holds these; they exist so `instanceof` does not throw (CC 2.1.339 at activation).
+// No shim tab holds these; the extension tests tab inputs against them with `instanceof`.
 class TabInputCustom {
   constructor(uri, viewType) {
     this.uri = uri;
