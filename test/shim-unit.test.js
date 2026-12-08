@@ -1104,6 +1104,12 @@ describe("workspace", () => {
     assert.equal(typeof d.dispose, "function");
   });
 
+  it("notebook members exist (CC 2.1.339 subscribes at activation)", () => {
+    const d = ws.onDidChangeNotebookDocument(() => {});
+    assert.equal(typeof d.dispose, "function");
+    assert.deepEqual(ws.notebookDocuments, []);
+  });
+
   it("registerFileSystemProvider returns Disposable", () => {
     const d = ws.registerFileSystemProvider("scheme", {});
     assert.equal(typeof d.dispose, "function");
@@ -2247,6 +2253,14 @@ describe("assembleVscodeModule", () => {
       { Production: vscode.ExtensionMode?.Production, Development: vscode.ExtensionMode?.Development, Test: vscode.ExtensionMode?.Test },
       { Production: 1, Development: 2, Test: 3 },
     );
+  });
+
+  it("every TabInput the extension tests with instanceof is a class (CC 2.1.339)", () => {
+    const vscode = assembleVscodeModule({ window: {}, workspace: {}, commands: {}, env: {} });
+    for (const name of ["TabInputText", "TabInputTextDiff", "TabInputWebview", "TabInputCustom",
+      "TabInputNotebook", "TabInputNotebookDiff", "TabInputTerminal"]) {
+      assert.equal({} instanceof vscode[name], false, name);
+    }
   });
 
   it("warns once when a namespace is missing a member", () => {
