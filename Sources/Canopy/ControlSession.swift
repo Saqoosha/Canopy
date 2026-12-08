@@ -122,7 +122,7 @@ final class ControlSession {
                     show.directory = open.origin.workingDirectory.path
                     show.title = open.title
                 } else if show.machineId == nil {
-                    if store.recents.isEmpty { await Self.refreshRecents(store).value }
+                    if store.recents.isEmpty { await store.refreshRecents(warmSearchIndex: false, newerPass: false) }
                     guard !stopped else { return }
                     var resolved = store.resolveClosedSession(sessionId: show.sessionId, localCwd: nil)
                     if case .failure(.folderMissing) = resolved {
@@ -451,10 +451,11 @@ final class ControlSession {
                     entries = await Self.everySession().value
                 } else {
                     // Answer from the list the daemon holds; the rescan an ask starts serves the next one.
+                    // Nothing in the daemon reads the search index, and it is every transcript on the Mac.
                     if store.recents.isEmpty {
-                        await Self.refreshRecents(store).value
+                        await store.refreshRecents(warmSearchIndex: false, newerPass: false)
                     } else {
-                        _ = Self.refreshRecents(store)
+                        Task { await store.refreshRecents(warmSearchIndex: false, newerPass: false) }
                     }
                     entries = store.recents
                 }
@@ -523,20 +524,6 @@ final class ControlSession {
 
     /// `scope: "recent"`'s ceiling on `limit`: each row can carry 500 characters of prompt.
     static let maxRecentLimit = 500
-
-    /// One rescan at a time across every control connection; asks during one share it.
-    private static var recentsRefresh: Task<Void, Never>?
-
-    private static func refreshRecents(_ store: SessionStore) -> Task<Void, Never> {
-        if let running = recentsRefresh { return running }
-        let task = Task { @MainActor in
-            // Nothing in the daemon reads the search index, and it is every transcript on the Mac.
-            await store.refreshRecents(warmSearchIndex: false)
-            recentsRefresh = nil
-        }
-        recentsRefresh = task
-        return task
-    }
 
     private func listFolders(_ request: ControlProtocol.Request) {
         let limit = ControlProtocol.limit(request.params, default: 20)
@@ -669,7 +656,7 @@ final class ControlSession {
         Task { @MainActor [weak self] in
             guard let self else { return }
             // Resolution reads Recents, which also knows the checkout a removed worktree reopens in.
-            if store.recents.isEmpty { await Self.refreshRecents(store).value }
+            if store.recents.isEmpty { await store.refreshRecents(warmSearchIndex: false, newerPass: false) }
             guard !stopped else { return }
             if store.openSession(for: [.resumeId(params.sessionId)]) != nil { return resumeSession(request, params) }
             if let cwd = params.cwd, !ClaudeSessionHistory.isFiled(sessionId: params.sessionId, under: URL(fileURLWithPath: cwd)) {

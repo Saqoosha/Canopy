@@ -17111,6 +17111,77 @@ enum SidebarLogicProbe {
             record("user settings file: setup failed", false, "\(error)")
         }
 
+        // refreshRecents: one pass at a time; each caller waits for one numbered pass.
+        do {
+            final class Passes {
+                var warm: [Bool] = []
+                var held: [CheckedContinuation<Void, Never>] = []
+                var returned: [String] = []
+            }
+            let p = Passes()
+            let store = SessionStore()
+            store._probeRecentsLoad = { warm in
+                p.warm.append(warm)
+                await withCheckedContinuation { p.held.append($0) }
+            }
+            func pump(until done: () -> Bool) {
+                let deadline = Date().addingTimeInterval(5)
+                while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            }
+            // Main-actor jobs run in order, so once this one has run every call before it has joined.
+            func settleCalls() {
+                var ran = false
+                Task { @MainActor in ran = true }
+                pump { ran }
+            }
+            func call(_ name: String, warm: Bool, newerPass: Bool = true) {
+                Task { @MainActor in
+                    await store.refreshRecents(warmSearchIndex: warm, newerPass: newerPass)
+                    p.returned.append(name)
+                }
+            }
+            func finishPass() {
+                if !p.held.isEmpty { p.held.removeFirst().resume() }
+                settleCalls()
+            }
+            defer {
+                while !p.held.isEmpty { p.held.removeFirst().resume() }
+                store._probeRecentsLoad = nil
+            }
+            call("first", warm: false)
+            pump { p.held.count == 1 }
+            call("a", warm: false); call("b", warm: true); call("c", warm: false)
+            call("shared", warm: true, newerPass: false)
+            settleCalls()
+            let overlapped = p.warm.count
+            finishPass()
+            pump { p.returned.count >= 2 }
+            let afterPass1 = p.returned.sorted()
+            pump { p.held.count == 1 }
+            call("late", warm: false)
+            settleCalls()
+            finishPass()
+            pump { p.returned.count >= 5 }
+            let afterPass2 = p.returned.sorted()
+            pump { p.held.count == 1 }
+            finishPass()
+            pump { p.returned.count >= 6 }
+            record("refresh recents: calls during a pass share one more pass, and warm if any of them asked",
+                   overlapped == 1 && p.warm == [false, true, false], "overlapped=\(overlapped) warm=\(p.warm)")
+            record("refresh recents: the first caller and a newerPass:false caller return when the running pass ends",
+                   afterPass1 == ["first", "shared"], "afterPass1=\(afterPass1)")
+            record("refresh recents: a caller returns after its pass, not after passes queued later",
+                   afterPass2 == ["a", "b", "c", "first", "shared"] && p.returned.count == 6,
+                   "afterPass2=\(afterPass2) returned=\(p.returned)")
+            call("again", warm: false)
+            pump { p.held.count == 1 }
+            finishPass()
+            pump { p.returned.count >= 7 }
+            record("refresh recents: a call after the loop ended starts a new pass",
+                   p.warm == [false, true, false, false] && p.returned.last == "again",
+                   "warm=\(p.warm) returned=\(p.returned)")
+        }
+
         // open_file staysLocal (CC 2.1.335's broken-settings "Open file" link).
         do {
             let fm = FileManager.default

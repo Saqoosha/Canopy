@@ -201,7 +201,8 @@ final class DaemonDelegate {
 
     func start() {
         logger.notice("daemon starting pid=\(getpid())")
-        Task { await store.refreshRecents() }
+        // Nothing in the daemon reads the search index.
+        Task { await store.refreshRecents(warmSearchIndex: false) }
         // Versions an install kept because a session was still running them; the old daemon's
         // shims are gone by now, and a version another process still runs is kept again.
         Task.detached(priority: .utility) { ExtensionCleanup.removeUnused() }
