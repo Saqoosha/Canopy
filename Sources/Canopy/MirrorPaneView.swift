@@ -285,8 +285,17 @@ struct MirrorPaneView: NSViewRepresentable {
             defer { session?.composerPrefill = nil }
             return session?.composerPrefill
         }
+        bridge.deliverPendingStartTask = { [weak session, weak webView] message in
+            guard let session else { return }
+            guard let prompt = ConversationTabRouting.takeStartTask(
+                pending: &session.pendingStartTask, message: message, canDeliver: webView != nil
+            ) else { return }
+            webView?.deliver(ConversationTabRouting.startTaskFrame(prompt: prompt))
+            logger.notice("suggested task: delivered \(prompt.count, privacy: .public) chars")
+        }
         // This Mac's daemon, or another Mac's: a fork's transcript is where the session runs,
-        // and both can be asked to resume it. SSH-remote panes keep forking in place.
+        // and both can be asked to resume it. SSH-remote panes keep forking in place; a
+        // suggested task is the exception, answered on the SSH shim.
         if session.isDaemonHosted || session.origin.mirrorTarget != nil {
             bridge.onNewConversationTab = { [weak session, weak bridge] tab in
                 guard let session else { return }

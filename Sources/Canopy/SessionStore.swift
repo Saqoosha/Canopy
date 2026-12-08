@@ -525,7 +525,7 @@ final class SessionStore {
     @discardableResult
     private func attachMirrorPane(machineId: String, machineName: String, resumeId: String, title: String,
                                   project: String, open: MirrorOpenRequest?, target: PaneTarget,
-                                  composerPrefill: String? = nil) -> OpenSession? {
+                                  composerPrefill: String? = nil, pendingStartTask: String? = nil) -> OpenSession? {
         guard let address = CanopySettings.shared.mirrorPeers[machineId],
               let hostPort = MirrorAccess.parseHostPort(address) else { return nil }
         let session = OpenSession(
@@ -538,8 +538,10 @@ final class SessionStore {
         )
         session.statusBar.mirrorMachine = machineName
         session.pendingMirrorOpen = open
-        // Before the pane mounts: its page is built from it.
+        // Before the pane mounts: its page is built from the prefill, and
+        // `pendingStartTask` has to be waiting when that page's `init` arrives.
         session.composerPrefill = composerPrefill
+        session.pendingStartTask = pendingStartTask
         openSessions.append(session)
         focusOrPane(session.id, target: target)
         logger.notice("attachMirrorPane: attaching \(resumeId, privacy: .public) on \(machineId, privacy: .public) open=\(open.map { $0.wire["kind"] as? String ?? "?" } ?? "nil", privacy: .public)")
@@ -1285,7 +1287,8 @@ final class SessionStore {
         composerPrefill: String? = nil,
         settingsOf accountSource: OpenSession? = nil,
         fromLauncher: Bool = false,
-        coordinatorMode: Bool = false
+        coordinatorMode: Bool = false,
+        pendingStartTask: String? = nil
     ) -> OpenSession {
         let origin: OpenSession.Origin = remoteHost.map { .remote(host: $0, path: directory) }
             ?? .local(directory)
@@ -1336,8 +1339,10 @@ final class SessionStore {
         session.accountAutoSwitch = accountSource?.accountAutoSwitch ?? accountChoice?.autoSwitch
         // A daemon resume otherwise starts with the daemon's defaults, not these.
         session.resumeKeepsOwnSettings = accountSource != nil || fromLauncher
-        // Before the pane below mounts: its page is built from it.
+        // Before the pane below mounts: its page is built from the prefill, and
+        // `pendingStartTask` has to be waiting when that page's `init` arrives.
         session.composerPrefill = composerPrefill
+        session.pendingStartTask = pendingStartTask
         // The launcher's prompt has exactly one hop left after this — a shim
         // that does not exist yet reads it once the CLI announces itself. This
         // line is what splits "the prompt never got here" from "it got here and
@@ -1491,6 +1496,8 @@ final class SessionStore {
     /// as the extension does; a new conversation starts in the default one, as it did in place.
     /// An id that is already open is shown, not opened again or retitled. A source on another
     /// Mac is asked to resume the fork, or start the new one in `hostCwd`; nil when that is unknown.
+    /// A suggested task (`tab.submitsTask`) is that new conversation with the prompt submitted,
+    /// not prefilled. An SSH source opens another SSH pane on the same host; its shim stays here.
     @discardableResult
     func openConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
                              hostCwd: String? = nil) -> OpenSession? {
@@ -1518,36 +1525,41 @@ final class SessionStore {
             model: source.model,
             effortLevel: source.effortLevel,
             permissionMode: tab.sessionId == nil ? CanopySettings.shared.defaultPermissionMode : source.permissionMode,
+            remoteHost: source.origin.remoteHost,
             customApi: source.customApi,
             target: .newPane,
             composerPrefill: tab.initialPrompt,
-            settingsOf: source
+            settingsOf: source,
+            pendingStartTask: tab.submitsTask ? tab.task : nil
         )
-        logger.notice("openConversationTab: \(tab.sessionId == nil ? "new" : "fork", privacy: .public), prefill \(tab.initialPrompt?.count ?? 0, privacy: .public) chars")
+        logger.notice("openConversationTab: \(tab.sessionId == nil ? "new" : "fork", privacy: .public), prefill \(tab.initialPrompt?.count ?? 0, privacy: .public) chars, task \(tab.task?.count ?? 0, privacy: .public) chars")
         return session
     }
 
     /// `openConversationTab` for a pane on another Mac. That Mac's defaults apply, as when opening
     /// from its Recents: this Mac does not know the source's mode or model there.
+    /// A suggested task is not in the open request: this Mac's page sends it after `init`,
+    /// so an older Mac still starts the session and the prompt is an ordinary user message.
     private func openMirrorConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
                                            machineId: String, hostCwd: String?) -> OpenSession? {
         let machineName = source.statusBar.mirrorMachine ?? machineId
         guard refuseRemoteAttachIfUnpaired(machineId: machineId, machineName: machineName) else { return nil }
-        if let forked = tab.sessionId {
+        switch ConversationTabRouting.mirrorTabPlan(tab, hostCwd: hostCwd) {
+        case .fork(let sessionId, let prefill):
             let title = Self.forkTitle(of: source.title)
             // The title alone, so that Mac names the row and keeps it; an older Mac resumes without it.
-            return attachMirrorPane(machineId: machineId, machineName: machineName, resumeId: forked,
+            return attachMirrorPane(machineId: machineId, machineName: machineName, resumeId: sessionId,
                                     title: title, project: source.project,
                                     open: .resumeWith(options: NewSessionOptions(settledTitle: title)),
-                                    target: .newPane, composerPrefill: tab.initialPrompt)
-        }
-        guard let hostCwd else {
+                                    target: .newPane, composerPrefill: prefill)
+        case .fresh(let cwd, let prefill, let task):
+            return attachMirrorPane(machineId: machineId, machineName: machineName, resumeId: UUID().uuidString,
+                                    title: "Untitled", project: source.project, open: .new(cwd: cwd, options: .init()),
+                                    target: .newPane, composerPrefill: prefill, pendingStartTask: task)
+        case nil:
             logger.error("openConversationTab: no folder known for \(machineId, privacy: .public); nothing opened")
             return nil
         }
-        return attachMirrorPane(machineId: machineId, machineName: machineName, resumeId: UUID().uuidString,
-                                title: "Untitled", project: source.project, open: .new(cwd: hostCwd, options: .init()),
-                                target: .newPane, composerPrefill: tab.initialPrompt)
     }
 
     /// `title (fork)`, once: a fork of a fork keeps one suffix.

@@ -3935,6 +3935,26 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.permissionMode = mode
         }
 
+        // SSH does not report `openNewInTab`, so a fork still happens in place and
+        // reaches the extension. Start does not check the flag: it always sends
+        // `new_conversation_tab` with `task`, and the extension would open a panel
+        // this shim never shows. Answer that one here. A request with no `task`
+        // keeps going. The daemon's shim is not SSH (`remoteHost` nil); its panes
+        // already answer every tab on the GUI bridge, and a phone's request is left
+        // for the extension as before.
+        if isPrimary, remoteHost != nil, let tab = ConversationTabRouting.submittedTask(dict), let session = boundSession {
+            logger.notice("suggested task: ssh pane, \(tab.task?.count ?? 0, privacy: .public) chars")
+            (sender ?? webView)?.deliver(ConversationTabRouting.response(kind: "new_conversation_tab", requestId: tab.requestId))
+            SessionStore.shared?.openConversationTab(tab, from: session)
+            return
+        }
+        if isPrimary, let session = boundSession,
+           let prompt = ConversationTabRouting.takeStartTask(pending: &session.pendingStartTask, message: dict,
+                                                            canDeliver: webView != nil) {
+            webView?.deliver(ConversationTabRouting.startTaskFrame(prompt: prompt))
+            logger.notice("suggested task: delivered \(prompt.count, privacy: .public) chars")
+        }
+
         // Multi-client fan-in. Every webview mints its own channel and its
         // own handshake; the extension must see exactly one of each.
         //   - `init` from a non-primary webview is answered from the cached

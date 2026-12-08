@@ -222,6 +222,10 @@ final class OpenSession: Identifiable, Hashable {
     var pendingInitialPromptReplyId: String?
     /// Text placed in the composer on the page's first load, not sent: a fork's edited message.
     var composerPrefill: String?
+    /// A suggested task's prompt (extension 2.1.339), delivered as `start_task` when the
+    /// page sends `init` and then cleared. Not a composer prefill and not `pendingInitialPrompt`:
+    /// the page sends it, which is what stamps `text_authors` `pressed`.
+    var pendingStartTask: String?
     /// Title generated in the same call as this session's worktree branch
     /// name (`WorktreeBranchNamer`), waiting for the shim to adopt it as final.
     ///
