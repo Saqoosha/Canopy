@@ -274,6 +274,31 @@ class TabInputWebview {
   }
 }
 
+// No shim tab holds these; they exist so `instanceof` does not throw (CC 2.1.339 at activation).
+class TabInputCustom {
+  constructor(uri, viewType) {
+    this.uri = uri;
+    this.viewType = viewType;
+  }
+}
+
+class TabInputNotebook {
+  constructor(uri, notebookType) {
+    this.uri = uri;
+    this.notebookType = notebookType;
+  }
+}
+
+class TabInputNotebookDiff {
+  constructor(original, modified, notebookType) {
+    this.original = original;
+    this.modified = modified;
+    this.notebookType = notebookType;
+  }
+}
+
+class TabInputTerminal {}
+
 // ---------------------------------------------------------------------------
 // FileSystemError
 // ---------------------------------------------------------------------------
@@ -539,6 +564,10 @@ module.exports = {
   TabInputText,
   TabInputTextDiff,
   TabInputWebview,
+  TabInputCustom,
+  TabInputNotebook,
+  TabInputNotebookDiff,
+  TabInputTerminal,
   FileSystemError,
   NotebookCellData,
   NotebookCellOutputItem,
