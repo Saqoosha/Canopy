@@ -346,7 +346,7 @@ enum GitWorktree {
 
         let timedOut = TimeoutFlag()
         let reaped = TimeoutFlag()
-        // At .utility the drain got no thread while the cooperative pool was busy, and topLevel timed out (2026-12-08).
+        // A/B on the probe, 2026-12-08: topLevel timed out 2/2 at .utility, 0/2 here; why is not known.
         let queue = DispatchQueue.global(qos: .userInitiated)
         let watchdog = DispatchWorkItem { [weak proc] in
             guard let proc, !reaped.value, proc.isRunning else { return }
