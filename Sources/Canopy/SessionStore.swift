@@ -2627,6 +2627,14 @@ final class SessionStore {
     /// teleported-from map is loaded separately so the recents list isn't
     /// blocked behind it on slow disks.
     func refreshRecents(warmSearchIndex: Bool = true) async {
+        // The probe's `closeSession` and `commitRename` calls fire this
+        // unawaited, and each run scans the developer's real
+        // `~/.claude/projects`. Ten of them at once filled every cooperative
+        // thread, so `GitWorktree.runCommand`'s utility-QoS helpers got no
+        // thread and `topLevel` timed out (`sample`, 2026-12-08).
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["CANOPY_RUN_LOGIC_PROBE"] != "1" else { return }
+        #endif
         // 1. Sessions list — render the sidebar as soon as this returns.
         let all = await Task.detached { ClaudeSessionHistory.loadAllSessions() }.value
         await MainActor.run { self.recents = all }
