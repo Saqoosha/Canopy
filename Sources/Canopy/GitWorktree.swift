@@ -322,7 +322,7 @@ enum GitWorktree {
         var err = Data()
     }
 
-    /// The process environment with Homebrew's bin directories ahead of PATH.
+    /// The process environment with Homebrew's bin directories appended to PATH.
     /// Canopy and canopyd run with PATH=/usr/bin:/bin:/usr/sbin:/sbin, so git could
     /// not start Homebrew's `git-lfs filter-process`, and checking out an LFS repo
     /// failed (`worktree add` on studio, 2026-12-08).
@@ -331,7 +331,7 @@ enum GitWorktree {
         let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         let existing = Set(currentPath.split(separator: ":").map(String.init))
         let extraPaths = ["/opt/homebrew/bin", "/usr/local/bin"].filter { !existing.contains($0) }
-        if !extraPaths.isEmpty { env["PATH"] = (extraPaths + [currentPath]).joined(separator: ":") }
+        if !extraPaths.isEmpty { env["PATH"] = ([currentPath] + extraPaths).joined(separator: ":") }
         return env
     }
 
