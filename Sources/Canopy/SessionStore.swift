@@ -2624,54 +2624,57 @@ final class SessionStore {
     // MARK: - Refresh
 
     /// The loop that runs `loadRecents` passes; nil when none is running.
-    private var recentsRefresh: Task<Void, Never>?
-    /// A caller arrived during the current pass, so the loop runs another.
-    private var recentsRefreshAgain = false
-    /// True when any caller of the pending pass asked to warm the search index.
-    private var recentsWarmRequested = false
+    @ObservationIgnored private var recentsRefresh: Task<Void, Never>?
+    /// Passes are numbered from 1; a caller waits for one numbered pass.
+    @ObservationIgnored private var recentsPassesStarted = 0
+    @ObservationIgnored private var recentsPassesFinished = 0
+    /// The loop runs until this pass has finished.
+    @ObservationIgnored private var recentsPassWanted = 0
+    @ObservationIgnored private var recentsPassWaiters: [(pass: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    /// True when any caller of the next pass asked to warm the search index.
+    @ObservationIgnored private var recentsWarmRequested = false
     #if DEBUG
-    /// Replaces `loadRecents` in the probe, which must not scan the real transcripts.
-    var _probeRecentsLoad: ((_ warmSearchIndex: Bool) async -> Void)?
+    /// Runs instead of `loadRecents` so the probe can count and hold passes.
+    @ObservationIgnored var _probeRecentsLoad: ((_ warmSearchIndex: Bool) async -> Void)?
     #endif
 
-    /// Reload the local JSONL list and the teleported-from map.
+    /// Reload the local JSONL list and the teleported-from map, one pass at a time.
     ///
-    /// One pass runs at a time. Each pass is a full scan of
-    /// `~/.claude/projects` on the cooperative pool, and `closeSession` and
-    /// `commitRename` fire this unawaited: ten overlapping passes over a
-    /// 15 GB folder filled all ten cooperative threads, and
-    /// `GitWorktree.runCommand`'s utility-QoS helpers got no thread until
-    /// their 13 s bound (`sample(1)`, 2026-12-08). A call during a pass
-    /// queues one more pass and returns after it, so an awaiting caller
-    /// still gets a scan that started after its call; any number of calls
-    /// during one pass share that next pass.
-    func refreshRecents(warmSearchIndex: Bool = true) async {
-        recentsWarmRequested = recentsWarmRequested || warmSearchIndex
-        if let running = recentsRefresh {
-            recentsRefreshAgain = true
-            await running.value
-            return
+    /// Overlapping passes in the logic probe filled the cooperative pool, and
+    /// `GitWorktree.runCommand`'s helpers got no thread until `topLevel` timed
+    /// out (`sample(1)`, 2026-12-08). A call during a pass queues the next
+    /// pass, shared by every call during the running one, and returns when
+    /// that pass ends. `newerPass: false` returns when the running pass ends.
+    func refreshRecents(warmSearchIndex: Bool = true, newerPass: Bool = true) async {
+        let running = recentsPassesStarted > recentsPassesFinished
+        let pass = running && !newerPass ? recentsPassesStarted : recentsPassesStarted + 1
+        if pass > recentsPassesStarted { recentsWarmRequested = recentsWarmRequested || warmSearchIndex }
+        recentsPassWanted = max(recentsPassWanted, pass)
+        if recentsRefresh == nil {
+            recentsRefresh = Task { @MainActor in
+                while recentsPassesFinished < recentsPassWanted {
+                    recentsPassesStarted += 1
+                    let warm = recentsWarmRequested
+                    recentsWarmRequested = false
+                    await loadRecents(warmSearchIndex: warm)
+                    recentsPassesFinished += 1
+                    let done = recentsPassesFinished
+                    let ready = recentsPassWaiters.filter { $0.pass <= done }
+                    recentsPassWaiters.removeAll { $0.pass <= done }
+                    for waiter in ready { waiter.continuation.resume() }
+                }
+                recentsRefresh = nil
+            }
         }
-        let task = Task { @MainActor in
-            repeat {
-                recentsRefreshAgain = false
-                let warm = recentsWarmRequested
-                recentsWarmRequested = false
-                #if DEBUG
-                if let fake = _probeRecentsLoad { await fake(warm); continue }
-                #endif
-                await loadRecents(warmSearchIndex: warm)
-            } while recentsRefreshAgain
-            recentsRefresh = nil
-        }
-        recentsRefresh = task
-        await task.value
+        guard recentsPassesFinished < pass else { return }
+        await withCheckedContinuation { recentsPassWaiters.append((pass, $0)) }
     }
 
     /// One pass of `refreshRecents`. The teleported-from map is loaded
     /// separately so the recents list isn't blocked behind it on slow disks.
     private func loadRecents(warmSearchIndex: Bool) async {
         #if DEBUG
+        if let fake = _probeRecentsLoad { return await fake(warmSearchIndex) }
         guard ProcessInfo.processInfo.environment["CANOPY_RUN_LOGIC_PROBE"] != "1" else { return }
         #endif
         // 1. Sessions list — render the sidebar as soon as this returns.
