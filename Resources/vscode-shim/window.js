@@ -308,6 +308,22 @@ function installWebviewHtml(webview, { reportLook }) {
   });
 }
 
+// Since 2.1.340 a message of 128 KB or more arrives as `{type: "from-extension", parts}`: each part is
+// UTF-8 JSON in a Uint8Array, and a get_session_response carries its messages as further parts. NDJSON
+// turns a Uint8Array into a plain object, which the page's TextDecoder rejects, so the page never loads
+// the session. Rebuild the single `message` the page decodes it into, as the page's own reader does.
+function joinMessageParts(frame) {
+  if (frame?.type !== "from-extension" || !Array.isArray(frame.parts)) return frame;
+  const decoder = new TextDecoder();
+  const parts = frame.parts.map((part) => JSON.parse(decoder.decode(part)));
+  const message = parts.shift();
+  if (message?.type === "response" && message.response?.type === "get_session_response") {
+    message.response.messages = parts.flat();
+  }
+  const { parts: _parts, ...rest } = frame;
+  return { ...rest, message };
+}
+
 function createWindow() {
   const notifications = createNotificationHandler();
   const providers = new Map(); // viewType → provider
@@ -328,7 +344,8 @@ function createWindow() {
     const repairer = getEmphasisRepairer();
 
     const webview = {
-      postMessage(message) {
+      postMessage(posted) {
+        const message = joinMessageParts(posted);
         // Since 2.1.331 a `true` here makes the extension start a new conversation's CLI before
         // the page's `init`. A `launch_claude` that resumes, or brings its own channel, discards
         // that CLI and starts another, running SessionStart hooks twice. The page ignores the message.
