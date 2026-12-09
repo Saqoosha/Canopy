@@ -3938,16 +3938,16 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // SSH panes do not opt into tabs, but Start sends `new_conversation_tab` with
         // `task` regardless (`ConversationTabRouting`). Answer those here; others keep going.
         if isPrimary, remoteHost != nil, let tab = ConversationTabRouting.submittedTask(dict), let session = boundSession {
-            logger.notice("suggested task: ssh pane, \(tab.task?.count ?? 0, privacy: .public) chars")
+            logger.notice("suggested task: ssh pane, \(tab.task?.prompt.count ?? 0, privacy: .public) chars, mode \(tab.task?.permissionMode ?? "-", privacy: .public)")
             (sender ?? webView)?.deliver(ConversationTabRouting.response(kind: "new_conversation_tab", requestId: tab.requestId))
             SessionStore.shared?.openConversationTab(tab, from: session)
             return
         }
         if isPrimary, let session = boundSession,
-           let prompt = ConversationTabRouting.takeStartTask(pending: &session.pendingStartTask, message: dict,
-                                                            canDeliver: webView != nil) {
-            webView?.deliver(ConversationTabRouting.startTaskFrame(prompt: prompt))
-            logger.notice("suggested task: delivered \(prompt.count, privacy: .public) chars")
+           let task = ConversationTabRouting.takeStartTask(pending: &session.pendingStartTask, message: dict,
+                                                          canDeliver: webView != nil) {
+            webView?.deliver(ConversationTabRouting.startTaskFrame(for: task))
+            logger.notice("suggested task: delivered \(task.prompt.count, privacy: .public) chars, mode \(task.permissionMode ?? "-", privacy: .public)")
         }
 
         // Multi-client fan-in. Every webview mints its own channel and its

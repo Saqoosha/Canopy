@@ -124,8 +124,9 @@ enum SidebarLogicProbe {
             let taskReq: [String: Any] = ["type": "request", "requestId": "q5", "request": [
                 "type": "new_conversation_tab", "task": "  do the thing  "]]
             record("tabs: a suggested task is read as sent, and answered here",
-                   ConversationTabRouting.newTab(taskReq) == .init(requestId: "q5", sessionId: nil, initialPrompt: nil, task: "  do the thing  ")
-                       && ConversationTabRouting.submittedTask(taskReq)?.task == "  do the thing  ")
+                   ConversationTabRouting.newTab(taskReq) == .init(requestId: "q5", sessionId: nil, initialPrompt: nil,
+                                                                   task: ConversationTabRouting.SuggestedTask(prompt: "  do the thing  "))
+                       && ConversationTabRouting.submittedTask(taskReq)?.task == ConversationTabRouting.SuggestedTask(prompt: "  do the thing  "))
             let blankTask: [String: Any] = ["type": "request", "requestId": "q6", "request": [
                 "type": "new_conversation_tab", "task": "  \n"]]
             record("tabs: a blank task is not one",
@@ -138,7 +139,65 @@ enum SidebarLogicProbe {
                                                                       initialPrompt: "edit me", task: nil)
                        && ConversationTabRouting.submittedTask(forkAndTask) == nil
                        && ConversationTabRouting.submittedTask(fork) == nil)
-            let start = ConversationTabRouting.startTaskFrame(prompt: "do the thing")
+            let taskObject: [String: Any] = ["type": "request", "requestId": "q8", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": "  do the thing  ", "permissionMode": " plan "] as [String: Any]]]
+            let taskObjectBridged: [String: Any] = ["type": "request", "requestId": "q8b", "request": [
+                "type": "new_conversation_tab",
+                "task": NSDictionary(dictionary: ["prompt": "do the thing", "permissionMode": "future-mode"])]]
+            let parsedObject = ConversationTabRouting.newTab(taskObject)
+            let objectPlan = parsedObject.flatMap { ConversationTabRouting.mirrorTabPlan($0, hostCwd: "/srv/app") }
+            record("tabs: a 2.1.340 task keeps its prompt and the session's permission mode",
+                   parsedObject == .init(requestId: "q8", sessionId: nil, initialPrompt: nil,
+                                         task: ConversationTabRouting.SuggestedTask(prompt: "  do the thing  ", permissionMode: "plan"))
+                       && ConversationTabRouting.submittedTask(taskObject)?.task?.permissionMode == "plan"
+                       && ConversationTabRouting.submittedTask(taskObjectBridged)?.task
+                           == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "future-mode")
+                       && objectPlan == .fresh(cwd: "/srv/app", prefill: nil,
+                                               task: ConversationTabRouting.SuggestedTask(prompt: "  do the thing  ", permissionMode: "plan")))
+            let taskObjectNoMode: [String: Any] = ["type": "request", "requestId": "q9", "request": [
+                "type": "new_conversation_tab", "task": ["prompt": "do the thing"] as [String: Any]]]
+            let taskObjectBlankMode: [String: Any] = ["type": "request", "requestId": "q10", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": "do the thing", "permissionMode": " \n"] as [String: Any]]]
+            let taskObjectBadMode: [String: Any] = ["type": "request", "requestId": "q11", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": "do the thing", "permissionMode": 1, "extra": true] as [String: Any]]]
+            let taskObjectNullMode: [String: Any] = ["type": "request", "requestId": "q11b", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": "do the thing", "permissionMode": NSNull()] as [String: Any]]]
+            record("tabs: a 2.1.340 task without a mode is still submitted",
+                   ConversationTabRouting.submittedTask(taskObjectNoMode)?.task == ConversationTabRouting.SuggestedTask(prompt: "do the thing")
+                       && ConversationTabRouting.submittedTask(taskObjectBlankMode)?.task == ConversationTabRouting.SuggestedTask(prompt: "do the thing")
+                       && ConversationTabRouting.submittedTask(taskObjectBadMode)?.task == ConversationTabRouting.SuggestedTask(prompt: "do the thing")
+                       && ConversationTabRouting.submittedTask(taskObjectNullMode)?.task == ConversationTabRouting.SuggestedTask(prompt: "do the thing"))
+            let blankObject: [String: Any] = ["type": "request", "requestId": "q12", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": " \n", "permissionMode": "plan"] as [String: Any]]]
+            let missingPrompt: [String: Any] = ["type": "request", "requestId": "q12b", "request": [
+                "type": "new_conversation_tab", "task": ["permissionMode": "plan"] as [String: Any]]]
+            let notATask: [String: Any] = ["type": "request", "requestId": "q13", "request": [
+                "type": "new_conversation_tab", "task": 1]]
+            let blankTab = ConversationTabRouting.newTab(blankObject)
+            let missingTab = ConversationTabRouting.newTab(missingPrompt)
+            let weirdTab = ConversationTabRouting.newTab(notATask)
+            record("tabs: a blank or non-string task prompt is not a task",
+                   blankTab != nil && blankTab?.task == nil && ConversationTabRouting.submittedTask(blankObject) == nil
+                       && missingTab != nil && missingTab?.task == nil
+                       && ConversationTabRouting.submittedTask(missingPrompt) == nil
+                       && weirdTab != nil && weirdTab?.task == nil && weirdTab?.sessionId == nil
+                       && ConversationTabRouting.submittedTask(notATask) == nil)
+            let forkObject: [String: Any] = ["type": "request", "requestId": "q14", "request": [
+                "type": "new_conversation_tab",
+                "sessionId": "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11",
+                "initialPrompt": "edit me",
+                "task": ["prompt": "do the thing", "permissionMode": "plan"] as [String: Any]]]
+            record("tabs: a fork ignores an object task",
+                   ConversationTabRouting.newTab(forkObject) == .init(requestId: "q14",
+                                                                      sessionId: "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11",
+                                                                      initialPrompt: "edit me", task: nil)
+                       && ConversationTabRouting.submittedTask(forkObject) == nil)
+            let start = ConversationTabRouting.startTaskFrame(for: ConversationTabRouting.SuggestedTask(prompt: "do the thing"))
             let startMessage = start["message"] as? [String: Any]
             let startRequest = startMessage?["request"] as? [String: Any]
             record("tabs: start_task is the extension's request, wrapped for the page",
@@ -147,28 +206,52 @@ enum SidebarLogicProbe {
                        && startMessage?["channelId"] as? String == ""
                        && startMessage?["requestId"] as? String == ""
                        && startRequest?["type"] as? String == "start_task"
-                       && startRequest?["prompt"] as? String == "do the thing")
-            var parked: String? = "do the thing"
+                       && startRequest?["prompt"] as? String == "do the thing"
+                       && startRequest?["permissionMode"] == nil
+                       && Set((startRequest ?? [:]).keys) == Set(["type", "prompt"]))
+            let modeFrame = ConversationTabRouting.startTaskFrame(for: ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "plan"))
+            let modeRequest = (modeFrame["message"] as? [String: Any])?["request"] as? [String: Any]
+            let blankMode = ConversationTabRouting.startTaskFrame(for: ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: " \n"))
+            let blankModeRequest = (blankMode["message"] as? [String: Any])?["request"] as? [String: Any]
+            record("tabs: start_task names permissionMode only when the task named one",
+                   modeFrame["type"] as? String == "from-extension"
+                       && modeRequest?["type"] as? String == "start_task"
+                       && modeRequest?["prompt"] as? String == "do the thing"
+                       && modeRequest?["permissionMode"] as? String == "plan"
+                       && Set((modeRequest ?? [:]).keys) == Set(["type", "prompt", "permissionMode"])
+                       && blankModeRequest?["permissionMode"] == nil
+                       && blankModeRequest?["prompt"] as? String == "do the thing")
+            var parked: ConversationTabRouting.SuggestedTask? = ConversationTabRouting.SuggestedTask(prompt: "do the thing")
             let notInit: [String: Any] = ["type": "request", "request": ["type": "launch_claude"]]
             let pageInit: [String: Any] = ["type": "request", "requestId": "i", "request": ["type": "init"]]
             record("tabs: a suggested task waits for the page's init",
                    ConversationTabRouting.takeStartTask(pending: &parked, message: notInit, canDeliver: true) == nil
-                       && parked == "do the thing")
+                       && parked == ConversationTabRouting.SuggestedTask(prompt: "do the thing"))
             record("tabs: a suggested task stays parked when the page cannot be reached",
                    ConversationTabRouting.takeStartTask(pending: &parked, message: pageInit, canDeliver: false) == nil
-                       && parked == "do the thing")
+                       && parked == ConversationTabRouting.SuggestedTask(prompt: "do the thing"))
             let taken = ConversationTabRouting.takeStartTask(pending: &parked, message: pageInit, canDeliver: true)
             let takenAgain = ConversationTabRouting.takeStartTask(pending: &parked, message: pageInit, canDeliver: true)
             record("tabs: init delivers the suggested task once",
-                   taken == "do the thing" && parked == nil && takenAgain == nil)
+                   taken == ConversationTabRouting.SuggestedTask(prompt: "do the thing") && parked == nil && takenAgain == nil)
+            var parkedMode: ConversationTabRouting.SuggestedTask? = ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "acceptEdits")
+            let takenMode = ConversationTabRouting.takeStartTask(pending: &parkedMode, message: pageInit, canDeliver: true)
+            let takenModeAgain = ConversationTabRouting.takeStartTask(pending: &parkedMode, message: pageInit, canDeliver: true)
+            let deliveredMode = takenMode.map { ConversationTabRouting.startTaskFrame(for: $0) }
+            let deliveredRequest = (deliveredMode?["message"] as? [String: Any])?["request"] as? [String: Any]
+            record("tabs: init delivers the permission mode with the prompt, once",
+                   takenMode == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "acceptEdits")
+                       && parkedMode == nil && takenModeAgain == nil
+                       && deliveredRequest?["prompt"] as? String == "do the thing"
+                       && deliveredRequest?["permissionMode"] as? String == "acceptEdits")
             let taskId = "6F1C4D0E-6C2B-4D6B-9C59-2C1B2B8E8A11"
             record("tabs: a mirror task plans a fresh session with the task, no prefill",
-                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), hostCwd: "/srv/app")
-                       == .fresh(cwd: "/srv/app", prefill: nil, task: "do the thing"))
+                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: ConversationTabRouting.SuggestedTask(prompt: "do the thing")), hostCwd: "/srv/app")
+                       == .fresh(cwd: "/srv/app", prefill: nil, task: ConversationTabRouting.SuggestedTask(prompt: "do the thing")))
             record("tabs: a mirror task with no folder opens nothing",
-                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), hostCwd: nil) == nil)
+                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: ConversationTabRouting.SuggestedTask(prompt: "do the thing")), hostCwd: nil) == nil)
             record("tabs: a mirror fork prefills and does not submit a task",
-                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: taskId, initialPrompt: "edit me", task: "do the thing"), hostCwd: "/srv/app")
+                   ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: taskId, initialPrompt: "edit me", task: ConversationTabRouting.SuggestedTask(prompt: "do the thing")), hostCwd: "/srv/app")
                        == .fork(sessionId: taskId, prefill: "edit me"))
             record("tabs: a mirror fork needs no folder, and a fresh one keeps its prefill",
                    ConversationTabRouting.mirrorTabPlan(.init(requestId: "q", sessionId: taskId, initialPrompt: nil, task: nil), hostCwd: nil)
@@ -279,7 +362,7 @@ enum SidebarLogicProbe {
             store._probeSeedOpenSessions([source])
             store.openInFocusedPane(source.id)
             let forkId = UUID().uuidString
-            final class AtMount: @unchecked Sendable { var value: (prefill: String?, account: String?, open: MirrorOpenRequest?, task: String?)? }
+            final class AtMount: @unchecked Sendable { var value: (prefill: String?, account: String?, open: MirrorOpenRequest?, task: ConversationTabRouting.SuggestedTask?)? }
             let box = AtMount()
             withObservationTracking({ _ = store.panes }, onChange: {
                 MainActor.assumeIsolated {
@@ -305,7 +388,7 @@ enum SidebarLogicProbe {
             record("tabs: a new conversation starts in the default permission mode",
                    fresh?.permissionMode == defaultMode && fresh?.pendingStartTask == nil && fresh?.composerPrefill == nil)
             final class TaskAtMount: @unchecked Sendable {
-                var value: (task: String?, prefill: String?, prompt: String?, open: MirrorOpenRequest?)?
+                var value: (task: ConversationTabRouting.SuggestedTask?, prefill: String?, prompt: String?, open: MirrorOpenRequest?)?
             }
             let taskBox = TaskAtMount()
             withObservationTracking({ _ = store.panes }, onChange: {
@@ -314,15 +397,34 @@ enum SidebarLogicProbe {
                     taskBox.value = (s?.pendingStartTask, s?.composerPrefill, s?.pendingInitialPrompt?.text, s?.daemonOpenRequest)
                 }
             })
-            let started = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), from: source)
+            let started = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil,
+                                                          task: ConversationTabRouting.SuggestedTask(prompt: "do the thing")), from: source)
             let taskMount = taskBox.value
             let taskOpen = NewSessionOptions(model: "m", permissionMode: defaultMode, accountId: "acct-fork")
             record("tabs: a suggested task is waiting before the pane mounts, and is not a prefill or a daemon prompt",
-                   taskMount?.task == "do the thing" && taskMount?.prefill == nil && taskMount?.prompt == nil
+                   taskMount?.task == ConversationTabRouting.SuggestedTask(prompt: "do the thing") && taskMount?.prefill == nil && taskMount?.prompt == nil
                        && taskMount?.open == .new(cwd: source.origin.workingDirectory.path, options: taskOpen)
                        && started?.permissionMode == defaultMode && started?.claudeAccount?.id == "acct-fork"
                        && started?.model == "m",
                    "\(String(describing: taskMount))")
+            final class ModeAtMount: @unchecked Sendable { var value: ConversationTabRouting.SuggestedTask? }
+            let modeBox = ModeAtMount()
+            withObservationTracking({ _ = store.panes }, onChange: {
+                MainActor.assumeIsolated {
+                    modeBox.value = store.openSessions.last?.pendingStartTask
+                }
+            })
+            let modeReq: [String: Any] = ["type": "request", "requestId": "qm", "request": [
+                "type": "new_conversation_tab",
+                "task": ["prompt": "do the thing", "permissionMode": sourceMode.rawValue] as [String: Any]]]
+            let modeStarted = ConversationTabRouting.newTab(modeReq).flatMap { store.openConversationTab($0, from: source) }
+            record("tabs: a 2.1.340 task is parked with its mode, and the session still starts in the default one",
+                   modeBox.value == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)
+                       && modeStarted?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)
+                       && modeStarted?.permissionMode == defaultMode
+                       && modeStarted?.composerPrefill == nil
+                       && modeStarted?.pendingInitialPrompt == nil,
+                   "\(String(describing: modeBox.value)) mode=\(String(describing: modeStarted?.permissionMode))")
             let forkTaskId = UUID().uuidString
             let forkTaskRequest: [String: Any] = ["type": "request", "requestId": "q", "request": [
                 "type": "new_conversation_tab", "sessionId": forkTaskId, "initialPrompt": "edit me", "task": "do the thing"]]
@@ -333,10 +435,11 @@ enum SidebarLogicProbe {
             let remote = OpenSession(origin: .remote(host: "studio", path: URL(fileURLWithPath: "/srv/app")),
                                      resumeId: UUID().uuidString, title: "SSH", project: "studio:app", status: .live,
                                      permissionMode: sourceMode, model: "m")
-            let ssh = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil, task: "do the thing"), from: remote)
+            let ssh = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil,
+                                                       task: ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)), from: remote)
             record("tabs: an ssh suggested task opens another pane on that host and submits",
                    ssh?.origin.remoteHost == "studio" && ssh?.origin.workingDirectory.path == "/srv/app"
-                       && ssh?.pendingStartTask == "do the thing" && ssh?.composerPrefill == nil
+                       && ssh?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue) && ssh?.composerPrefill == nil
                        && ssh?.pendingInitialPrompt == nil && ssh?.model == "m"
                        && ssh?.claudeAccount == nil && ssh?.permissionMode == defaultMode
                        && ssh?.resumeIdIsExistingTranscript == false)

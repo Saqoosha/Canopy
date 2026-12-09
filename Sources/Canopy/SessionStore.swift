@@ -525,7 +525,7 @@ final class SessionStore {
     @discardableResult
     private func attachMirrorPane(machineId: String, machineName: String, resumeId: String, title: String,
                                   project: String, open: MirrorOpenRequest?, target: PaneTarget,
-                                  composerPrefill: String? = nil, pendingStartTask: String? = nil) -> OpenSession? {
+                                  composerPrefill: String? = nil, pendingStartTask: ConversationTabRouting.SuggestedTask? = nil) -> OpenSession? {
         guard let address = CanopySettings.shared.mirrorPeers[machineId],
               let hostPort = MirrorAccess.parseHostPort(address) else { return nil }
         let session = OpenSession(
@@ -1288,7 +1288,7 @@ final class SessionStore {
         settingsOf accountSource: OpenSession? = nil,
         fromLauncher: Bool = false,
         coordinatorMode: Bool = false,
-        pendingStartTask: String? = nil
+        pendingStartTask: ConversationTabRouting.SuggestedTask? = nil
     ) -> OpenSession {
         let origin: OpenSession.Origin = remoteHost.map { .remote(host: $0, path: directory) }
             ?? .local(directory)
@@ -1497,7 +1497,8 @@ final class SessionStore {
     /// An id that is already open is shown, not opened again or retitled. A source on another
     /// Mac is asked to resume the fork, or start the new one in `hostCwd`; nil when that is unknown.
     /// A suggested task (`tab.task`) is that new conversation with the prompt submitted,
-    /// not prefilled. An SSH source opens another SSH pane on the same host; its shim stays here.
+    /// not prefilled. The session launches in the default mode; the page applies the task's
+    /// mode after `init`. An SSH source opens another SSH pane on the same host; its shim stays here.
     @discardableResult
     func openConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
                              hostCwd: String? = nil) -> OpenSession? {
@@ -1532,7 +1533,7 @@ final class SessionStore {
             settingsOf: source,
             pendingStartTask: tab.task
         )
-        logger.notice("openConversationTab: \(tab.sessionId == nil ? "new" : "fork", privacy: .public), prefill \(tab.initialPrompt?.count ?? 0, privacy: .public) chars, task \(tab.task?.count ?? 0, privacy: .public) chars")
+        logger.notice("openConversationTab: \(tab.sessionId == nil ? "new" : "fork", privacy: .public), prefill \(tab.initialPrompt?.count ?? 0, privacy: .public) chars, task \(tab.task?.prompt.count ?? 0, privacy: .public) chars, mode \(tab.task?.permissionMode ?? "-", privacy: .public)")
         return session
     }
 
