@@ -1497,9 +1497,8 @@ final class SessionStore {
     /// An id that is already open is shown, not opened again or retitled. A source on another
     /// Mac is asked to resume the fork, or start the new one in `hostCwd`; nil when that is unknown.
     /// A suggested task (`tab.task`) is that new conversation with the prompt submitted,
-    /// not prefilled; its permission mode rides the task and is applied by the page, so the
-    /// session still launches in the default mode. An SSH source opens another SSH pane on
-    /// the same host; its shim stays here.
+    /// not prefilled. The session launches in the default mode; the page applies the task's
+    /// mode after `init`. An SSH source opens another SSH pane on the same host; its shim stays here.
     @discardableResult
     func openConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
                              hostCwd: String? = nil) -> OpenSession? {
@@ -1542,8 +1541,6 @@ final class SessionStore {
     /// from its Recents: this Mac does not know the source's mode or model there.
     /// A suggested task is not in the open request: this Mac's page sends it after `init`,
     /// so an older Mac still starts the session and the prompt is an ordinary user message.
-    /// The task's permission mode rides that same local `start_task`, not the open request.
-    /// The page sets it before sending; a page that only reads `prompt` ignores the extra field.
     private func openMirrorConversationTab(_ tab: ConversationTabRouting.NewTab, from source: OpenSession,
                                            machineId: String, hostCwd: String?) -> OpenSession? {
         let machineName = source.statusBar.mirrorMachine ?? machineId

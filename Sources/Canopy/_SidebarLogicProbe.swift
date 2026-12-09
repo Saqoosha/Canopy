@@ -416,11 +416,11 @@ enum SidebarLogicProbe {
             })
             let modeReq: [String: Any] = ["type": "request", "requestId": "qm", "request": [
                 "type": "new_conversation_tab",
-                "task": ["prompt": "do the thing", "permissionMode": "plan"] as [String: Any]]]
+                "task": ["prompt": "do the thing", "permissionMode": sourceMode.rawValue] as [String: Any]]]
             let modeStarted = ConversationTabRouting.newTab(modeReq).flatMap { store.openConversationTab($0, from: source) }
             record("tabs: a 2.1.340 task is parked with its mode, and the session still starts in the default one",
-                   modeBox.value == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "plan")
-                       && modeStarted?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "plan")
+                   modeBox.value == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)
+                       && modeStarted?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)
                        && modeStarted?.permissionMode == defaultMode
                        && modeStarted?.composerPrefill == nil
                        && modeStarted?.pendingInitialPrompt == nil,
@@ -436,10 +436,10 @@ enum SidebarLogicProbe {
                                      resumeId: UUID().uuidString, title: "SSH", project: "studio:app", status: .live,
                                      permissionMode: sourceMode, model: "m")
             let ssh = store.openConversationTab(.init(requestId: "q", sessionId: nil, initialPrompt: nil,
-                                                       task: ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "plan")), from: remote)
+                                                       task: ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue)), from: remote)
             record("tabs: an ssh suggested task opens another pane on that host and submits",
                    ssh?.origin.remoteHost == "studio" && ssh?.origin.workingDirectory.path == "/srv/app"
-                       && ssh?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: "plan") && ssh?.composerPrefill == nil
+                       && ssh?.pendingStartTask == ConversationTabRouting.SuggestedTask(prompt: "do the thing", permissionMode: sourceMode.rawValue) && ssh?.composerPrefill == nil
                        && ssh?.pendingInitialPrompt == nil && ssh?.model == "m"
                        && ssh?.claudeAccount == nil && ssh?.permissionMode == defaultMode
                        && ssh?.resumeIdIsExistingTranscript == false)

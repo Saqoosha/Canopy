@@ -16,29 +16,26 @@ import Foundation
 /// panel the shim never shows. Through 2.1.339 `task` is the prompt string and
 /// `start_task` is `{type:"start_task", prompt}`. From 2.1.340 `task` is
 /// `{prompt, permissionMode?}` (`sessionMode()`), and `notifyStartTask` spreads
-/// that object, so the page sets the mode before it sends the prompt. The page
+/// that object, so the page requests the mode, then sends the prompt. The page
 /// holds `start_task` until its boot session exists. A pane answers a request
 /// carrying a task itself (SSH included), opens a new conversation, and delivers
-/// `start_task` when that page sends `init`. A blank prompt is not a task, and a
-/// fork (session id set) ignores `task`. `permissionMode` is left out of the
-/// frame when the task did not name one, which is also the frame an older page reads.
+/// `start_task` when that page sends `init`.
 enum ConversationTabRouting {
-    /// A suggested task's prompt, and the session mode it was made in when the
-    /// extension named one (2.1.340+).
+    /// A suggested task's prompt, and the permission mode of the session it came from (2.1.340+).
     struct SuggestedTask: Equatable, Sendable {
         /// Sent as the new session's first message. Kept as the extension sent it, spaces included.
-        var prompt: String
-        /// The session mode from 2.1.340. Nil for a string task, and when the task named none.
-        var permissionMode: String?
+        let prompt: String
+        /// Trimmed, nil when blank or not named. A raw string: the page validates it, so a newer mode passes through.
+        let permissionMode: String?
 
         init(prompt: String, permissionMode: String? = nil) {
             self.prompt = prompt
-            self.permissionMode = permissionMode
+            let mode = permissionMode?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.permissionMode = mode?.isEmpty == false ? mode : nil
         }
 
         /// A prompt string (through 2.1.339) or `{prompt, permissionMode?}` (2.1.340+).
-        /// Nil when the prompt is missing or blank. A blank or non-string mode is
-        /// dropped and the prompt still counts; surrounding whitespace is not part of a mode.
+        /// Nil when the prompt is missing or blank. A non-string mode is dropped and the prompt still counts.
         static func parsed(from payload: Any?) -> SuggestedTask? {
             let prompt: String
             var mode: String?
@@ -46,10 +43,7 @@ enum ConversationTabRouting {
                 prompt = text
             } else if let object = payload as? [String: Any], let text = object["prompt"] as? String {
                 prompt = text
-                if let raw = object["permissionMode"] as? String {
-                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { mode = trimmed }
-                }
+                mode = object["permissionMode"] as? String
             } else {
                 return nil
             }
@@ -70,9 +64,8 @@ enum ConversationTabRouting {
         let task: SuggestedTask?
     }
 
-    /// What a pane on another Mac asks that Mac to start. A fresh `task` is not
-    /// part of that request: this Mac's page delivers it, mode included, after `init`,
-    /// so an older Mac still starts a plain session and an older page still reads a prompt.
+    /// What a pane on another Mac asks that Mac to start. A fresh `task` stays on this Mac
+    /// and is not sent in the open request; the pane delivers it after `init`.
     enum MirrorTabPlan: Equatable {
         case fork(sessionId: String, prefill: String?)
         case fresh(cwd: String, prefill: String?, task: SuggestedTask?)
@@ -132,7 +125,6 @@ enum ConversationTabRouting {
         let sessionId = request["sessionId"] as? String
         if let sessionId, UUID(uuidString: sessionId) == nil { return nil }
         let prompt = (request["initialPrompt"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        // A fork ignores `task`. 2.1.340 only keeps the task when there is no session id.
         let task = sessionId == nil ? SuggestedTask.parsed(from: request["task"]) : nil
         return NewTab(requestId: requestId, sessionId: sessionId, initialPrompt: prompt, task: task)
     }
@@ -161,15 +153,11 @@ enum ConversationTabRouting {
     }
 
     /// The page frame for `notifyStartTask`, inside the `from-extension` envelope
-    /// `sendToWebView` would have added. Through 2.1.339 that request is
-    /// `{type:"start_task", prompt}`. From 2.1.340 it also carries `permissionMode`
-    /// when the suggestion's session had one, and the page sets that mode before
-    /// sending. The key is left out when there is no mode, so an older page, which
-    /// only reads `prompt`, sees the frame it always did. The page queues the
-    /// frame until its boot session exists, then sends the prompt.
+    /// `sendToWebView` would have added. `permissionMode` only when the task has one,
+    /// so a task without a mode gets the 2.1.339 frame, `{type:"start_task", prompt}`.
     static func startTaskFrame(for task: SuggestedTask) -> [String: Any] {
         var request: [String: Any] = ["type": "start_task", "prompt": task.prompt]
-        if let mode = task.permissionMode?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty {
+        if let mode = task.permissionMode {
             request["permissionMode"] = mode
         }
         return ["type": "from-extension",

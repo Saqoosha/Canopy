@@ -222,9 +222,8 @@ final class OpenSession: Identifiable, Hashable {
     var pendingInitialPromptReplyId: String?
     /// Text placed in the composer on the page's first load, not sent: a fork's edited message.
     var composerPrefill: String?
-    /// A suggested task, delivered as `start_task` when the page sends `init`,
-    /// then cleared. The page sends the prompt, and sets the mode when the task
-    /// named one, not the shim (`ConversationTabRouting`).
+    /// A suggested task, delivered as `start_task` when the page sends `init`, then cleared.
+    /// The page, not the shim, applies the mode and sends the prompt (`ConversationTabRouting`).
     var pendingStartTask: ConversationTabRouting.SuggestedTask?
     /// Title generated in the same call as this session's worktree branch
     /// name (`WorktreeBranchNamer`), waiting for the shim to adopt it as final.
