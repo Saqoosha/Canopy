@@ -658,16 +658,18 @@ enum JobLogicProbe {
                    && !JobWatcher.wakeText(uncountedDone, reached: .done).contains("0/0"), "")
 
         let id = UUID()
-        func unread(after steps: [(Bool, Int)]) -> Bool {
+        func unread(after steps: [(Bool, Set<String>)]) -> Bool {
             var tracker = MacroPadUnreadTracker()
-            for (jobDone, count) in steps {
-                tracker.update([.init(id: id, isThinking: false, jobDone: jobDone, doneCount: count)], lastInteractedSessionId: nil,
+            for (jobDone, ids) in steps {
+                tracker.update([.init(id: id, isThinking: false, jobDone: jobDone, doneIds: ids)], lastInteractedSessionId: nil,
                                interactionSeq: 0, secondsSincePresence: 1000, isAppActive: false)
             }
             return tracker.unread.contains(id)
         }
-        record("pr486: clearing the last running job marks nothing", !unread(after: [(false, 1), (true, 1)]), "")
-        record("pr486: the last job finishing marks the row", unread(after: [(false, 1), (true, 2)]), "")
+        record("pr486: clearing the last running job marks nothing", !unread(after: [(false, ["a"]), (true, ["a"])]), "")
+        record("pr486: the last job finishing marks the row", unread(after: [(false, ["a"]), (true, ["a", "b"])]), "")
+        record("pr486: a job finishing marks the row though another done job was cleared in the same update",
+               unread(after: [(false, ["a"]), (true, ["b"])]), "")
 
         var far = loose.wire
         far["startedAt"] = Double.greatestFiniteMagnitude
