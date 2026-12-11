@@ -415,8 +415,8 @@ def build(args):
         return "show_session", params
     if args.cmd == "job":
         params = {"sessionId": args.session_id}
-        # An empty --id is sent as is: the daemon refuses it, except on clear, where it names
-        # the job without an id. Dropping it would widen a clear to every job.
+        # An empty --id is sent: it names the job without an id. Dropping it would widen a clear
+        # to every job.
         if getattr(args, "id", None) is not None:
             params["id"] = args.id
         if args.job_cmd != "watch":

@@ -225,7 +225,7 @@ and on the phone (`docs/superpowers/specs/2026-11-21-job-eta-gauge-design.md`). 
 up to 16 jobs, told apart by `id`.
 
 - `job_watch` (local clients only: it runs a shell command on a timer). Params: `key` or
-  `sessionId`, `label`, and optional `id` (1-40 letters, digits, `.`, `_`, `-`; absent names the
+  `sessionId`, `label`, and optional `id` (1-40 letters, digits, `.`, `_`, `-`; absent or `""` names the
   session's one job without an id), `probe` (a shell command printing `N/M`, or a count when
   `total` is given; absent registers an uncounted job, which is `running` until `job_done` and
   takes no `host`, `total` or `stallMinutes`), `host` (run the probe over ssh there), `total`, `interval`
@@ -238,8 +238,8 @@ up to 16 jobs, told apart by `id`.
   from before `jobs` replies with `job` alone.
 - `job_clear` (local clients only). Params: `key` or `sessionId`, and optional `id`; without it every
   job of the session is cleared, and `""` clears only the job without an id. Reply: `{"cleared": true|false}`.
-- `job_done` (local clients only). Params: `key` or `sessionId`, and optional `id` (absent: the job
-  without an id). Marks an
+- `job_done` (local clients only). Params: `key` or `sessionId`, and optional `id` (absent or `""`: the
+  job without an id). Marks an
   uncounted job `done`, which pushes and wakes as a counted job reaching its total does. Reply:
   `{"job": {...}}`; an error for a job with a probe or no such job.
 

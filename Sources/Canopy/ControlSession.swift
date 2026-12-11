@@ -795,11 +795,10 @@ final class ControlSession {
         reply(request, ["job": snap.wire, "wake": wake])
     }
 
-    /// `id` from the params: "" when absent, nil after refusing the request. `allowEmpty` takes an
-    /// explicit "" as the job without an id.
-    private func jobIdParam(_ request: ControlProtocol.Request, allowEmpty: Bool = false) -> String? {
+    /// `id` from the params: "" (the job without an id) when absent or "", nil after refusing the request.
+    private func jobIdParam(_ request: ControlProtocol.Request) -> String? {
         guard let raw = request.params["id"] else { return "" }
-        if allowEmpty, raw as? String == "" { return "" }
+        if raw as? String == "" { return "" }
         guard let id = raw as? String, JobSpec.isValidId(id) else {
             fail(request, "id must be 1-\(JobSpec.idLimit) letters, digits, '.', '_' or '-'")
             return nil
@@ -818,7 +817,7 @@ final class ControlSession {
         guard isLocal else { return fail(request, "local clients only") }
         let id: String?
         if request.params["id"] == nil { id = nil } else {
-            guard let given = jobIdParam(request, allowEmpty: true) else { return }
+            guard let given = jobIdParam(request) else { return }
             id = given
         }
         guard let session = requestedSession(request) else { return }

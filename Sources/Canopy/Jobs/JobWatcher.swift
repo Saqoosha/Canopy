@@ -73,6 +73,8 @@ struct JobTrack: Codable, Equatable {
     var wakeOwedAt: Date?
     /// When it was registered. Nil in a track saved before the field.
     var registeredAt: Date?
+    /// When its id was first registered, carried over a re-registration: the row's order.
+    var firstRegisteredAt: Date?
     /// When `job done` marked an uncounted job finished.
     var finishedAt: Date?
 
@@ -287,7 +289,7 @@ final class JobWatcher {
 
     /// The tracks after registering `spec`, or nil when the session is full. A job of the same id is
     /// replaced and keeps its place in the row. The session's finished jobs that owe no turn are
-    /// dropped first: they have been seen or pushed, and a new job should not bring their bars back.
+    /// dropped first, seen or not: their push has gone, and a new job should not bring their bars back.
     nonisolated static func registering(_ spec: JobSpec, into tracks: [String: JobTrack], at now: Date) -> [String: JobTrack]? {
         var next = tracks.filter { key, track in
             key == spec.key || track.spec.resumeId != spec.resumeId || track.lastState != .done || track.wakePending != nil
@@ -296,7 +298,7 @@ final class JobWatcher {
             return nil
         }
         var track = JobTrack(spec: spec, at: now)
-        if let replaced = next[spec.key]?.registeredAt { track.registeredAt = replaced }
+        track.firstRegisteredAt = next[spec.key].map { $0.firstRegisteredAt ?? $0.registeredAt } ?? now
         next[spec.key] = track
         return next
     }
@@ -309,7 +311,8 @@ final class JobWatcher {
     /// A session's tracks in the order they were first registered.
     nonisolated static func ordered(_ tracks: [String: JobTrack], resumeId: String) -> [JobTrack] {
         tracks.values.filter { $0.spec.resumeId == resumeId }
-            .sorted { ($0.registeredAt ?? .distantPast, $0.spec.id) < ($1.registeredAt ?? .distantPast, $1.spec.id) }
+            .sorted { ($0.firstRegisteredAt ?? $0.registeredAt ?? .distantPast, $0.spec.id)
+                < ($1.firstRegisteredAt ?? $1.registeredAt ?? .distantPast, $1.spec.id) }
     }
 
     /// Writes the session's jobs to its row, when it is open and they changed.

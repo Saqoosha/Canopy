@@ -604,9 +604,9 @@ enum JobLogicProbe {
         record("pr486: jobs keep the order they were first registered",
                JobWatcher.ordered(tracks, resumeId: "A").map(\.spec.id) == ["", "train", "eval"], "")
         let again = add(tracks, spec("A", "train"), at: 20)!
-        record("pr486: re-registering an id keeps its place in the row",
+        record("pr486: re-registering an id keeps its place in the row and starts its clock again",
                JobWatcher.ordered(again, resumeId: "A").map(\.spec.id) == ["", "train", "eval"]
-                   && again[JobSpec.key(resumeId: "A", id: "train")]?.registeredAt == t0.addingTimeInterval(1), "")
+                   && again[JobSpec.key(resumeId: "A", id: "train")]?.snapshot(now: t0).startedAt == t0.addingTimeInterval(20), "")
         record("pr486: clear with an id takes that job of that session only",
                JobWatcher.keys(of: tracks, resumeId: "A", id: "train") == [JobSpec.key(resumeId: "A", id: "train")], "")
         record("pr486: clear with \"\" takes only the job without an id",
