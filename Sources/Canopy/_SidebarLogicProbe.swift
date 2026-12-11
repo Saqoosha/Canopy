@@ -80,6 +80,43 @@ enum SidebarLogicProbe {
                    "deadRun=\(deadRun) removed=\(removed) live=\(exists(live)) dead=\(exists(dead)) deadLock=\(exists(deadLock)) orphan=\(exists(orphan))")
         }
 
+        // @terminal mentions are answered from the session's terminal drawer.
+        do {
+            let ask: [String: Any] = ["type": "request", "requestId": "t1",
+                                      "request": ["type": TerminalMention.requestKind, "terminalName": "zsh"]]
+            let other: [String: Any] = ["type": "request", "requestId": "t2", "request": ["type": "list_files_request"]]
+            record("terminal: get_terminal_contents is recognised, other requests are not",
+                   TerminalMention.requestId(ask) == "t1" && TerminalMention.requestId(other) == nil)
+            let reply = (TerminalMention.response(requestId: "t1", contents: "$ ls")["message"] as? [String: Any])
+            let body = reply?["response"] as? [String: Any]
+            record("terminal: the answer is the extension's response frame",
+                   reply?["type"] as? String == "response" && reply?["requestId"] as? String == "t1"
+                       && body?["type"] as? String == "get_terminal_contents_response" && body?["content"] as? String == "$ ls")
+            let none = (TerminalMention.response(requestId: "t1", contents: nil)["message"] as? [String: Any])?["response"]
+                as? [String: Any]
+            record("terminal: no shell answers null", none?["content"] is NSNull)
+            record("terminal: trailing spaces and blank rows are dropped",
+                   TerminalMention.contents(fromScreen: "$ ls   \na  b  \n\n$   \n   \n") == "$ ls\na  b\n\n$")
+            let rows = (1...(TerminalMention.maxLines + 1)).map { "line \($0)" }
+            let cut = TerminalMention.contents(fromScreen: rows.joined(separator: "\n")).split(separator: "\n")
+            record("terminal: more than maxLines keeps the last maxLines under the cut marker",
+                   cut.count == TerminalMention.maxLines + 1 && cut.first == Substring(TerminalMention.cutMarker)
+                       && cut[1] == "line 2" && cut.last == Substring("line \(TerminalMention.maxLines + 1)"))
+            let exact = rows.dropFirst().joined(separator: "\n")
+            record("terminal: exactly maxLines is not cut", TerminalMention.contents(fromScreen: exact) == exact)
+            let mention = TerminalMention.mentionText(shellPath: "/opt/homebrew/bin/fish")
+            let sendPattern = try! NSRegularExpression(pattern: "@terminal:([^\\s]+)")
+            let matched = sendPattern.firstMatch(in: mention, range: NSRange(mention.startIndex..., in: mention))
+                .flatMap { Range($0.range(at: 1), in: mention) }.map { String(mention[$0]) }
+            record("terminal: the mention button's text matches the page's send-time pattern, unquoted",
+                   mention == " @terminal:fish" && !mention.hasPrefix("@") && matched == "fish", mention)
+            record("terminal: no shell path still names the mention",
+                   TerminalMention.mentionText(shellPath: "") == " @terminal:shell")
+            let insert = (TerminalMention.insertFrame(text: mention)["message"] as? [String: Any])?["request"] as? [String: Any]
+            record("terminal: the insert frame is the extension's insert_at_mention request",
+                   insert?["type"] as? String == "insert_at_mention" && insert?["text"] as? String == mention)
+        }
+
         // Conversation tabs: a fork opens a pane instead of replacing this one.
         do {
             let initFrame: [String: Any] = ["type": "from-extension", "message": [

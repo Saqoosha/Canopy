@@ -20,6 +20,9 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
     /// Set: the page is told `openNewInTab`, and its new-tab and `rename_tab`
     /// requests are answered here (`ConversationTabRouting`).
     var onNewConversationTab: ((ConversationTabRouting.NewTab) -> Void)?
+    /// Set: the page's `get_terminal_contents` requests are answered here with
+    /// what this returns (`TerminalMention`).
+    var terminalContents: (() -> String?)?
     /// The session host's folder, from the page's host state (`ConversationTabRouting.hostCwd`).
     private(set) var hostCwd: String?
     /// Takes the composer text for the page this bridge loads (`data-initial-prompt`).
@@ -211,6 +214,12 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
         didReceive message: WKScriptMessage
     ) {
         guard let dict = message.body as? [String: Any] else { return }
+        if let terminalContents, let requestId = TerminalMention.requestId(dict) {
+            let contents = terminalContents()
+            logger.notice("[mirror-client] @terminal answered: \(contents.map { "\($0.utf8.count) bytes" } ?? "no shell", privacy: .public)")
+            webView?.deliver(TerminalMention.response(requestId: requestId, contents: contents))
+            return
+        }
         if let onNewConversationTab, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {
             webView?.deliver(ConversationTabRouting.response(kind: kind, requestId: requestId))
             if let tab = ConversationTabRouting.newTab(dict) { onNewConversationTab(tab) }
