@@ -80,7 +80,14 @@ struct SessionContainer: View {
 
                 if session.terminal.isOpen, let folder = session.origin.localWorkingDirectory {
                     TerminalDrawer(terminal: session.terminal, workingDirectory: folder,
-                                   maxHeight: paneHeight > 0 ? paneHeight - 160 : .infinity)
+                                   maxHeight: paneHeight > 0 ? paneHeight - 160 : .infinity,
+                                   onMention: {
+                                       guard let webView = session.webView else { return }
+                                       webView.deliver(TerminalMention.insertFrame(
+                                           text: TerminalMention.mentionText(shellPath: TerminalMention.loginShellPath)))
+                                       // The page retries focusing its composer until the webview has the keyboard.
+                                       webView.window?.makeFirstResponder(webView)
+                                   })
                 }
 
                 // Subagent activity is not rendered here: the extension draws

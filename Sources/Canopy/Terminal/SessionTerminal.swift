@@ -53,6 +53,16 @@ final class SessionTerminal {
         view.focusWhenAttached = true
     }
 
+    /// What an `@terminal:` mention attaches (`TerminalMention`), or nil when
+    /// no shell is running. A hidden drawer's shell still counts.
+    func mentionContents() -> String? {
+        let rows = UInt32(TerminalMention.rowsToRead)
+        guard let view, !view.processExited, let text = view.recentText(maxRows: rows) else { return nil }
+        // One more row reads differently only when history goes on above the limit.
+        let earlierRowsExist = view.recentText(maxRows: rows + 1).map { $0 != text } ?? false
+        return TerminalMention.contents(fromScreen: text, earlierRowsExist: earlierRowsExist)
+    }
+
     /// Hides the drawer; the shell keeps running.
     func hide() {
         isOpen = false
@@ -97,6 +107,8 @@ struct TerminalDrawer: View {
     let workingDirectory: URL
     /// The tallest the drawer may be, so the chat above keeps some room.
     let maxHeight: CGFloat
+    /// Puts an `@terminal:` mention in the session's composer.
+    let onMention: () -> Void
     @State private var dragStartHeight: CGFloat?
 
     private var shownHeight: CGFloat {
@@ -140,6 +152,11 @@ struct TerminalDrawer: View {
                     }
                     .onEnded { _ in dragStartHeight = nil }
             )
+            Button(action: onMention) {
+                Image(systemName: "at")
+            }
+            .buttonStyle(.borderless)
+            .help("Mention this terminal in the message")
             Button {
                 terminal.hide()
                 SessionStore.shared?.returnKeyboardToFocusedPane()

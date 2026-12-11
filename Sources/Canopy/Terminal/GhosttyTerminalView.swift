@@ -220,6 +220,18 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         return ghostty_surface_process_exited(surface)
     }
 
+    /// Up to `maxRows` rows of the primary screen ending at the cursor row, as
+    /// plain text; nil with no surface or when libghostty would not read them.
+    func recentText(maxRows: UInt32) -> String? {
+        guard let surface else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_history(surface, GHOSTTY_TEXT_FORMAT_PLAIN, maxRows, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let bytes = text.text else { return "" }
+        return String(decoding: UnsafeRawBufferPointer(start: UnsafeRawPointer(bytes), count: Int(text.text_len)),
+                      as: UTF8.self)
+    }
+
     private func keyEvent(_ event: NSEvent, action: ghostty_input_action_e) -> ghostty_input_key_s {
         var key = ghostty_input_key_s()
         key.action = action

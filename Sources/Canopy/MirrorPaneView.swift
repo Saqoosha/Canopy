@@ -285,6 +285,7 @@ struct MirrorPaneView: NSViewRepresentable {
             defer { session?.composerPrefill = nil }
             return session?.composerPrefill
         }
+        bridge.terminalContents = { [weak session] in session?.terminal.mentionContents() }
         bridge.deliverPendingStartTask = { [weak session, weak webView] message in
             guard let session else { return }
             guard let task = ConversationTabRouting.takeStartTask(

@@ -3935,6 +3935,14 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.permissionMode = mode
         }
 
+        if TerminalMention.shimAnswers(isLocal: remoteHost == nil, isPrimary: isPrimary, hasOwnWebView: webView != nil),
+           let session = boundSession, let webView,
+           let answer = TerminalMention.localAnswer(dict, contents: { session.terminal.mentionContents() }) {
+            logger.notice("@terminal answered in the shim: \(answer.summary, privacy: .public)")
+            webView.deliver(answer.frame)
+            return
+        }
+
         // SSH panes do not opt into tabs, but Start sends `new_conversation_tab` with
         // `task` regardless (`ConversationTabRouting`). Answer those here; others keep going.
         if isPrimary, remoteHost != nil, let tab = ConversationTabRouting.submittedTask(dict), let session = boundSession {

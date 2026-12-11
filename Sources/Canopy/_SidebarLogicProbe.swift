@@ -80,6 +80,76 @@ enum SidebarLogicProbe {
                    "deadRun=\(deadRun) removed=\(removed) live=\(exists(live)) dead=\(exists(dead)) deadLock=\(exists(deadLock)) orphan=\(exists(orphan))")
         }
 
+        // @terminal mentions are answered from the session's terminal drawer.
+        do {
+            let ask: [String: Any] = ["type": "request", "requestId": "t1",
+                                      "request": ["type": TerminalMention.requestKind, "terminalName": "zsh"]]
+            let other: [String: Any] = ["type": "request", "requestId": "t2", "request": ["type": "list_files_request"]]
+            record("terminal: get_terminal_contents is recognised, other requests are not",
+                   TerminalMention.requestId(ask) == "t1" && TerminalMention.requestId(other) == nil)
+            var asResponse = ask; asResponse["type"] = "response"
+            var noId = ask; noId["requestId"] = nil
+            record("terminal: a response, or a request without an id, is not a terminal request",
+                   TerminalMention.requestId(asResponse) == nil && TerminalMention.requestId(noId) == nil)
+            var asked = 0
+            let local = TerminalMention.localAnswer(ask, contents: { asked += 1; return "$ ls" })
+            let localBody = ((local?.frame["message"] as? [String: Any])?["response"] as? [String: Any])?["content"] as? String
+            record("terminal: with a provider, the request is answered here from it",
+                   localBody == "$ ls" && asked == 1 && local?.summary == "4 bytes")
+            record("terminal: no shell is logged as such",
+                   TerminalMention.localAnswer(ask, contents: { nil })?.summary == "no shell")
+            record("terminal: only a GUI shim's own local pane answers in the shim",
+                   TerminalMention.shimAnswers(isLocal: true, isPrimary: true, hasOwnWebView: true)
+                       && !TerminalMention.shimAnswers(isLocal: true, isPrimary: false, hasOwnWebView: true)
+                       && !TerminalMention.shimAnswers(isLocal: true, isPrimary: true, hasOwnWebView: false)
+                       && !TerminalMention.shimAnswers(isLocal: false, isPrimary: true, hasOwnWebView: true))
+            record("terminal: without a provider, or for another request, it goes on to the session",
+                   TerminalMention.localAnswer(ask, contents: nil) == nil
+                       && TerminalMention.localAnswer(other, contents: { asked += 1; return "x" }) == nil && asked == 1)
+            let replyFrame = TerminalMention.response(requestId: "t1", contents: "$ ls")
+            let reply = replyFrame["message"] as? [String: Any]
+            let body = reply?["response"] as? [String: Any]
+            record("terminal: the answer is the extension's response frame",
+                   replyFrame["type"] as? String == "from-extension"
+                       && reply?["type"] as? String == "response" && reply?["requestId"] as? String == "t1"
+                       && body?["type"] as? String == "get_terminal_contents_response" && body?["content"] as? String == "$ ls")
+            let none = (TerminalMention.response(requestId: "t1", contents: nil)["message"] as? [String: Any])?["response"]
+                as? [String: Any]
+            record("terminal: no shell answers null", none?["content"] is NSNull)
+            record("terminal: trailing spaces and blank rows are dropped",
+                   TerminalMention.contents(fromScreen: "$ ls \r\na  b  \n\n$   \n   \n") == "$ ls\na  b\n\n$")
+            record("terminal: a form feed or line separator is not a line break",
+                   TerminalMention.contents(fromScreen: "a\u{0C}b\u{2028}c\nd") == "a\u{0C}b\u{2028}c\nd")
+            record("terminal: a read that hit its row limit drops its first line and marks the cut",
+                   TerminalMention.contents(fromScreen: "tail of a wrapped line\n$ ls\nREADME", earlierRowsExist: true)
+                       == TerminalMention.cutMarker + "\n$ ls\nREADME")
+            record("terminal: an empty screen is empty text, which the page attaches nothing for",
+                   TerminalMention.contents(fromScreen: "  \n\n") == "")
+            let rows = (1...(TerminalMention.maxLines + 1)).map { "line \($0)" }
+            let cut = TerminalMention.contents(fromScreen: rows.joined(separator: "\n")).split(separator: "\n")
+            record("terminal: more than maxLines keeps the last maxLines under the cut marker",
+                   cut.count == TerminalMention.maxLines + 1 && cut.first == Substring(TerminalMention.cutMarker)
+                       && cut[1] == "line 2" && cut.last == Substring("line \(TerminalMention.maxLines + 1)"))
+            let exact = rows.dropFirst().joined(separator: "\n")
+            record("terminal: exactly maxLines is not cut", TerminalMention.contents(fromScreen: exact) == exact)
+            let mention = TerminalMention.mentionText(shellPath: "/opt/homebrew/bin/fish")
+            let sendPattern = try! NSRegularExpression(pattern: "@terminal:([^\\s]+)")
+            let matched = sendPattern.firstMatch(in: mention, range: NSRange(mention.startIndex..., in: mention))
+                .flatMap { Range($0.range(at: 1), in: mention) }.map { String(mention[$0]) }
+            record("terminal: the mention button's text matches the page's send-time pattern, unquoted",
+                   mention == " @terminal:fish" && !mention.hasPrefix("@") && matched == "fish", mention)
+            record("terminal: no shell path still names the mention",
+                   TerminalMention.mentionText(shellPath: "") == " @terminal:shell")
+            record("terminal: whitespace in the shell name is dropped so the mention stays one token",
+                   TerminalMention.mentionText(shellPath: "/opt/my shell/fi sh") == " @terminal:fish")
+            let insertFrame = TerminalMention.insertFrame(text: mention)
+            let insertMessage = insertFrame["message"] as? [String: Any]
+            let insert = insertMessage?["request"] as? [String: Any]
+            record("terminal: the insert frame is the extension's insert_at_mention request",
+                   insertFrame["type"] as? String == "from-extension" && insertMessage?["type"] as? String == "request"
+                       && insert?["type"] as? String == "insert_at_mention" && insert?["text"] as? String == mention)
+        }
+
         // Conversation tabs: a fork opens a pane instead of replacing this one.
         do {
             let initFrame: [String: Any] = ["type": "from-extension", "message": [
