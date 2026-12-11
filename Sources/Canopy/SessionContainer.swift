@@ -85,7 +85,7 @@ struct SessionContainer: View {
                                        guard let webView = session.webView else { return }
                                        webView.deliver(TerminalMention.insertFrame(
                                            text: TerminalMention.mentionText(shellPath: TerminalMention.loginShellPath)))
-                                       // The page puts the caret after the mention once it has the keyboard.
+                                       // The page retries focusing its composer until the webview has the keyboard.
                                        webView.window?.makeFirstResponder(webView)
                                    })
                 }

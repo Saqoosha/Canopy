@@ -214,10 +214,9 @@ final class RemoteMirrorBridge: NSObject, WKScriptMessageHandler {
         didReceive message: WKScriptMessage
     ) {
         guard let dict = message.body as? [String: Any] else { return }
-        if let terminalContents, let requestId = TerminalMention.requestId(dict) {
-            let contents = terminalContents()
-            logger.notice("[mirror-client] @terminal answered: \(contents.map { "\($0.utf8.count) bytes" } ?? "no shell", privacy: .public)")
-            webView?.deliver(TerminalMention.response(requestId: requestId, contents: contents))
+        if let answer = TerminalMention.localAnswer(dict, contents: terminalContents) {
+            logger.notice("[mirror-client] @terminal answered")
+            webView?.deliver(answer)
             return
         }
         if let onNewConversationTab, let (kind, requestId) = ConversationTabRouting.answeredRequest(dict) {

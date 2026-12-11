@@ -14,6 +14,9 @@ enum TerminalMention {
     static let requestKind = "get_terminal_contents"
     /// The extension keeps the last 100 lines and marks the cut the same way.
     static let maxLines = 100
+    /// Screen rows read for `maxLines` lines: wrapped rows join into one line,
+    /// so reading only `maxLines + 1` rows could hide that output was cut.
+    static let rowsToRead = maxLines * 4
     static let cutMarker = "[earlier output cut]"
 
     /// The id of a `get_terminal_contents` request, or nil.
@@ -24,11 +27,19 @@ enum TerminalMention {
         return requestId
     }
 
-    /// The screen rows read up to the cursor, with trailing spaces and blank
-    /// rows at the end dropped, cut to the last `maxLines` lines.
+    /// The frame that answers `dict` here, or nil when `dict` is not a
+    /// `get_terminal_contents` request or no `contents` provider is set and the
+    /// request should go on to the session.
+    static func localAnswer(_ dict: [String: Any], contents: (() -> String?)?) -> [String: Any]? {
+        guard let contents, let requestId = requestId(dict) else { return nil }
+        return response(requestId: requestId, contents: contents())
+    }
+
+    /// `text` split at any line break, with trailing spaces and blank lines at
+    /// the end dropped, cut to the last `maxLines` lines.
     static func contents(fromScreen text: String) -> String {
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            String(line.reversed().drop { $0 == " " || $0 == "\r" }.reversed())
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line in
+            String(line.reversed().drop { $0 == " " }.reversed())
         }
         while lines.last?.isEmpty == true { lines.removeLast() }
         guard lines.count > maxLines else { return lines.joined(separator: "\n") }
@@ -39,14 +50,16 @@ enum TerminalMention {
     /// and the shell's name. The leading space is load-bearing. The page reads
     /// text starting with `@` as a file path and quotes it
     /// (`@"terminal:fish"`), which the send-time `@terminal:` match then misses;
-    /// any other text is inserted as is.
+    /// other text is inserted unquoted, and not again while the composer holds it.
     static func mentionText(shellPath: String) -> String {
         let name = (shellPath as NSString).lastPathComponent.filter { !$0.isWhitespace }
         return " @terminal:" + (name.isEmpty ? "shell" : name)
     }
 
-    /// The user's login shell, the one the drawer runs.
+    /// The shell the drawer runs, as Ghostty picks it: `$SHELL`, else the
+    /// passwd entry. Only a label: every name gets the drawer.
     static var loginShellPath: String {
+        if let shell = ProcessInfo.processInfo.environment["SHELL"], !shell.isEmpty { return shell }
         guard let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell else { return "" }
         return String(cString: shell)
     }

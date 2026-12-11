@@ -57,7 +57,7 @@ final class SessionTerminal {
     /// no shell is running. A hidden drawer's shell still counts.
     func mentionContents() -> String? {
         guard let view, !view.processExited,
-              let text = view.recentText(maxRows: UInt32(TerminalMention.maxLines + 1)) else { return nil }
+              let text = view.recentText(maxRows: UInt32(TerminalMention.rowsToRead)) else { return nil }
         return TerminalMention.contents(fromScreen: text)
     }
 

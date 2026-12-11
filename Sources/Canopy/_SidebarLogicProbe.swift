@@ -87,16 +87,32 @@ enum SidebarLogicProbe {
             let other: [String: Any] = ["type": "request", "requestId": "t2", "request": ["type": "list_files_request"]]
             record("terminal: get_terminal_contents is recognised, other requests are not",
                    TerminalMention.requestId(ask) == "t1" && TerminalMention.requestId(other) == nil)
-            let reply = (TerminalMention.response(requestId: "t1", contents: "$ ls")["message"] as? [String: Any])
+            var asResponse = ask; asResponse["type"] = "response"
+            var noId = ask; noId["requestId"] = nil
+            record("terminal: a response, or a request without an id, is not a terminal request",
+                   TerminalMention.requestId(asResponse) == nil && TerminalMention.requestId(noId) == nil)
+            var asked = 0
+            let local = TerminalMention.localAnswer(ask, contents: { asked += 1; return "$ ls" })
+            let localBody = ((local?["message"] as? [String: Any])?["response"] as? [String: Any])?["content"] as? String
+            record("terminal: with a provider, the request is answered here from it",
+                   localBody == "$ ls" && asked == 1)
+            record("terminal: without a provider, or for another request, it goes on to the session",
+                   TerminalMention.localAnswer(ask, contents: nil) == nil
+                       && TerminalMention.localAnswer(other, contents: { asked += 1; return "x" }) == nil && asked == 1)
+            let replyFrame = TerminalMention.response(requestId: "t1", contents: "$ ls")
+            let reply = replyFrame["message"] as? [String: Any]
             let body = reply?["response"] as? [String: Any]
             record("terminal: the answer is the extension's response frame",
-                   reply?["type"] as? String == "response" && reply?["requestId"] as? String == "t1"
+                   replyFrame["type"] as? String == "from-extension"
+                       && reply?["type"] as? String == "response" && reply?["requestId"] as? String == "t1"
                        && body?["type"] as? String == "get_terminal_contents_response" && body?["content"] as? String == "$ ls")
             let none = (TerminalMention.response(requestId: "t1", contents: nil)["message"] as? [String: Any])?["response"]
                 as? [String: Any]
             record("terminal: no shell answers null", none?["content"] is NSNull)
             record("terminal: trailing spaces and blank rows are dropped",
-                   TerminalMention.contents(fromScreen: "$ ls   \na  b  \n\n$   \n   \n") == "$ ls\na  b\n\n$")
+                   TerminalMention.contents(fromScreen: "$ ls \r\na  b  \n\n$   \n   \n") == "$ ls\na  b\n\n$")
+            record("terminal: an empty screen is empty text, which the page attaches nothing for",
+                   TerminalMention.contents(fromScreen: "  \n\n") == "")
             let rows = (1...(TerminalMention.maxLines + 1)).map { "line \($0)" }
             let cut = TerminalMention.contents(fromScreen: rows.joined(separator: "\n")).split(separator: "\n")
             record("terminal: more than maxLines keeps the last maxLines under the cut marker",
@@ -112,9 +128,14 @@ enum SidebarLogicProbe {
                    mention == " @terminal:fish" && !mention.hasPrefix("@") && matched == "fish", mention)
             record("terminal: no shell path still names the mention",
                    TerminalMention.mentionText(shellPath: "") == " @terminal:shell")
-            let insert = (TerminalMention.insertFrame(text: mention)["message"] as? [String: Any])?["request"] as? [String: Any]
+            record("terminal: whitespace in the shell name is dropped so the mention stays one token",
+                   TerminalMention.mentionText(shellPath: "/opt/my shell/fi sh") == " @terminal:fish")
+            let insertFrame = TerminalMention.insertFrame(text: mention)
+            let insertMessage = insertFrame["message"] as? [String: Any]
+            let insert = insertMessage?["request"] as? [String: Any]
             record("terminal: the insert frame is the extension's insert_at_mention request",
-                   insert?["type"] as? String == "insert_at_mention" && insert?["text"] as? String == mention)
+                   insertFrame["type"] as? String == "from-extension" && insertMessage?["type"] as? String == "request"
+                       && insert?["type"] as? String == "insert_at_mention" && insert?["text"] as? String == mention)
         }
 
         // Conversation tabs: a fork opens a pane instead of replacing this one.
