@@ -56,9 +56,11 @@ final class SessionTerminal {
     /// What an `@terminal:` mention attaches (`TerminalMention`), or nil when
     /// no shell is running. A hidden drawer's shell still counts.
     func mentionContents() -> String? {
-        guard let view, !view.processExited,
-              let text = view.recentText(maxRows: UInt32(TerminalMention.rowsToRead)) else { return nil }
-        return TerminalMention.contents(fromScreen: text)
+        let rows = UInt32(TerminalMention.rowsToRead)
+        guard let view, !view.processExited, let text = view.recentText(maxRows: rows) else { return nil }
+        // One more row reads differently only when history goes on above the limit.
+        let earlierRowsExist = view.recentText(maxRows: rows + 1).map { $0 != text } ?? false
+        return TerminalMention.contents(fromScreen: text, earlierRowsExist: earlierRowsExist)
     }
 
     /// Hides the drawer; the shell keeps running.

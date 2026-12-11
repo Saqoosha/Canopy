@@ -3935,10 +3935,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.permissionMode = mode
         }
 
-        // A local session whose shim runs in the GUI has no bridge to answer `@terminal:`.
-        if remoteHost == nil, let session = boundSession,
+        if TerminalMention.shimAnswers(isLocal: remoteHost == nil, isPrimary: isPrimary, hasOwnWebView: webView != nil),
+           let session = boundSession, let webView,
            let answer = TerminalMention.localAnswer(dict, contents: { session.terminal.mentionContents() }) {
-            (sender ?? webView)?.deliver(answer)
+            logger.notice("@terminal answered in the shim: \(answer.summary, privacy: .public)")
+            webView.deliver(answer.frame)
             return
         }
 

@@ -93,9 +93,16 @@ enum SidebarLogicProbe {
                    TerminalMention.requestId(asResponse) == nil && TerminalMention.requestId(noId) == nil)
             var asked = 0
             let local = TerminalMention.localAnswer(ask, contents: { asked += 1; return "$ ls" })
-            let localBody = ((local?["message"] as? [String: Any])?["response"] as? [String: Any])?["content"] as? String
+            let localBody = ((local?.frame["message"] as? [String: Any])?["response"] as? [String: Any])?["content"] as? String
             record("terminal: with a provider, the request is answered here from it",
-                   localBody == "$ ls" && asked == 1)
+                   localBody == "$ ls" && asked == 1 && local?.summary == "4 bytes")
+            record("terminal: no shell is logged as such",
+                   TerminalMention.localAnswer(ask, contents: { nil })?.summary == "no shell")
+            record("terminal: only a GUI shim's own local pane answers in the shim",
+                   TerminalMention.shimAnswers(isLocal: true, isPrimary: true, hasOwnWebView: true)
+                       && !TerminalMention.shimAnswers(isLocal: true, isPrimary: false, hasOwnWebView: true)
+                       && !TerminalMention.shimAnswers(isLocal: true, isPrimary: true, hasOwnWebView: false)
+                       && !TerminalMention.shimAnswers(isLocal: false, isPrimary: true, hasOwnWebView: true))
             record("terminal: without a provider, or for another request, it goes on to the session",
                    TerminalMention.localAnswer(ask, contents: nil) == nil
                        && TerminalMention.localAnswer(other, contents: { asked += 1; return "x" }) == nil && asked == 1)
@@ -111,6 +118,11 @@ enum SidebarLogicProbe {
             record("terminal: no shell answers null", none?["content"] is NSNull)
             record("terminal: trailing spaces and blank rows are dropped",
                    TerminalMention.contents(fromScreen: "$ ls \r\na  b  \n\n$   \n   \n") == "$ ls\na  b\n\n$")
+            record("terminal: a form feed or line separator is not a line break",
+                   TerminalMention.contents(fromScreen: "a\u{0C}b\u{2028}c\nd") == "a\u{0C}b\u{2028}c\nd")
+            record("terminal: a read that hit its row limit drops its first line and marks the cut",
+                   TerminalMention.contents(fromScreen: "tail of a wrapped line\n$ ls\nREADME", earlierRowsExist: true)
+                       == TerminalMention.cutMarker + "\n$ ls\nREADME")
             record("terminal: an empty screen is empty text, which the page attaches nothing for",
                    TerminalMention.contents(fromScreen: "  \n\n") == "")
             let rows = (1...(TerminalMention.maxLines + 1)).map { "line \($0)" }

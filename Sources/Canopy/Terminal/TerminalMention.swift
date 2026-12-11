@@ -14,8 +14,7 @@ enum TerminalMention {
     static let requestKind = "get_terminal_contents"
     /// The extension keeps the last 100 lines and marks the cut the same way.
     static let maxLines = 100
-    /// Screen rows read for `maxLines` lines: wrapped rows join into one line,
-    /// so reading only `maxLines + 1` rows could hide that output was cut.
+    /// Screen rows read for `maxLines` lines; wrapped rows join into one line.
     static let rowsToRead = maxLines * 4
     static let cutMarker = "[earlier output cut]"
 
@@ -27,23 +26,37 @@ enum TerminalMention {
         return requestId
     }
 
-    /// The frame that answers `dict` here, or nil when `dict` is not a
-    /// `get_terminal_contents` request or no `contents` provider is set and the
-    /// request should go on to the session.
-    static func localAnswer(_ dict: [String: Any], contents: (() -> String?)?) -> [String: Any]? {
+    /// The frame that answers `dict` here and a log summary of it, or nil when
+    /// `dict` is not a `get_terminal_contents` request or no `contents` provider
+    /// is set and the request should go on to the session.
+    static func localAnswer(_ dict: [String: Any], contents: (() -> String?)?) -> (frame: [String: Any], summary: String)? {
         guard let contents, let requestId = requestId(dict) else { return nil }
-        return response(requestId: requestId, contents: contents())
+        let text = contents()
+        return (response(requestId: requestId, contents: text), text.map { "\($0.utf8.count) bytes" } ?? "no shell")
     }
 
-    /// `text` split at any line break, with trailing spaces and blank lines at
-    /// the end dropped, cut to the last `maxLines` lines.
-    static func contents(fromScreen text: String) -> String {
-        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line in
-            String(line.reversed().drop { $0 == " " }.reversed())
-        }
+    /// Whether a shim answers `@terminal:` itself: only a local session's shim
+    /// that runs in the GUI, for its own pane. Panes of a daemon session are
+    /// answered by their bridge, and mirror clients never get this Mac's drawer.
+    static func shimAnswers(isLocal: Bool, isPrimary: Bool, hasOwnWebView: Bool) -> Bool {
+        isLocal && isPrimary && hasOwnWebView
+    }
+
+    /// `text` split at line breaks, with trailing spaces and blank lines at the
+    /// end dropped, cut to the last `maxLines` lines. `earlierRowsExist` (the
+    /// read stopped at its row limit) drops the first line, which may start
+    /// inside a wrapped line, and marks the cut however few lines are left.
+    static func contents(fromScreen text: String, earlierRowsExist: Bool = false) -> String {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+            .map { String($0.reversed().drop { $0 == " " || $0 == "\r" }.reversed()) }
         while lines.last?.isEmpty == true { lines.removeLast() }
-        guard lines.count > maxLines else { return lines.joined(separator: "\n") }
-        return ([cutMarker] + lines.suffix(maxLines)).joined(separator: "\n")
+        var cut = earlierRowsExist
+        if earlierRowsExist, !lines.isEmpty { lines.removeFirst() }
+        if lines.count > maxLines {
+            cut = true
+            lines = Array(lines.suffix(maxLines))
+        }
+        return ((cut ? [cutMarker] : []) + lines).joined(separator: "\n")
     }
 
     /// What the drawer's mention button puts in the composer: `@terminal:`
