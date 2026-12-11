@@ -109,6 +109,13 @@ test("job done and job clear pass --id; clear without it sends none", async () =
   ]);
 });
 
+test("an empty --id is sent, so clear does not widen to every job", async () => {
+  const d = await fakeDaemon();
+  await run(d.sock, ["job", "clear", "--session-id", "S", "--id", ""]);
+  d.close();
+  assert.deepStrictEqual(d.requests, [{ verb: "job_clear", params: { sessionId: "S", id: "" } }]);
+});
+
 test("job watch without --label exits non-zero and sends nothing", async () => {
   const d = await fakeDaemon();
   const r = await run(d.sock, ["job", "watch", "--session-id", "S", "--probe", "P"]);

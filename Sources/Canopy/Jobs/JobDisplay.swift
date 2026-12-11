@@ -2,8 +2,8 @@ import Foundation
 
 /// How a session's jobs look on a sidebar row: one bar per job under the row, and a
 /// summary on the right edge. Colors and the stall's Needs-you group are a
-/// display-level override that never writes back to `SessionActivity`; a finished job
-/// does reach it, through the unread mark (`MacroPadUnreadTracker`).
+/// display-level override that never writes back to `SessionActivity`; the last job
+/// finishing does reach it, through the unread mark (`MacroPadUnreadTracker`).
 enum JobDisplay {
     /// `H:mm` today, `明日 H:mm` tomorrow, `M/d H:mm` after that.
     static func timeLabel(_ eta: Date, now: Date, calendar: Calendar = .current) -> String {
@@ -48,6 +48,11 @@ enum JobDisplay {
         return SidebarStatusGroup.showsAttentionLine(activity) ? attentionLine : nil
     }
 
+    /// The session has jobs and every one is done.
+    static func allDone(_ jobs: [JobSnapshot]) -> Bool {
+        !jobs.isEmpty && jobs.allSatisfy { $0.state == .done }
+    }
+
     /// Whether the row draws its bars and job summary. All jobs done: only until the row
     /// is seen, then the row reads as any other.
     static func showsJobs(_ jobs: [JobSnapshot], isUnread: Bool) -> Bool {
@@ -67,6 +72,8 @@ enum JobDisplay {
             return ("停止" + since, count, true)
         case .running where head.etaAt != nil:
             return (timeLabel(head.etaAt!, now: now, calendar: calendar), count, false)
+        case .running where head.uncounted:
+            return (trailing(head, now: now, calendar: calendar).top, count, false)
         case .running, .measuring:
             return ("計測中", count, false)
         case .unknown:

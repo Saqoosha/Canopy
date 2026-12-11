@@ -771,8 +771,8 @@ final class ControlSession {
         guard let jobId = jobIdParam(request) else { return }
         let host = (p["host"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let host, !JobSpec.isValidHost(host) { return fail(request, "host is not a host name") }
-        if probe == nil, p["total"] != nil || p["stallMinutes"] != nil {
-            return fail(request, "total and stallMinutes need a probe")
+        if probe == nil, host != nil || p["total"] != nil || p["stallMinutes"] != nil {
+            return fail(request, "host, total and stallMinutes need a probe")
         }
         if p["total"] != nil, (p["total"] as? NSNumber).map({ (1...JobEstimator.maxCount).contains($0.intValue) }) != true {
             return fail(request, "total must be positive")
@@ -784,9 +784,8 @@ final class ControlSession {
         if p["wake"] != nil, !(p["wake"] is Bool) { return fail(request, "wake must be true or false") }
         let wake = p["wake"] as? Bool ?? false
         guard let session = requestedSession(request) else { return }
-        // An uncounted job runs no probe, so a host would only be shown; it is kept out of the spec.
         let spec = JobSpec(resumeId: session.resumeId, label: String(label.prefix(JobSpec.labelLimit)), probe: probe,
-                           host: probe == nil ? nil : host, total: (p["total"] as? NSNumber)?.intValue,
+                           host: host, total: (p["total"] as? NSNumber)?.intValue,
                            interval: interval, stallMinutes: stallMinutes, wake: wake,
                            jobId: jobId.isEmpty ? nil : jobId)
         guard let snap = JobWatcher.shared.watch(spec) else {
@@ -796,9 +795,11 @@ final class ControlSession {
         reply(request, ["job": snap.wire, "wake": wake])
     }
 
-    /// `id` from the params: "" when absent, nil after refusing the request.
-    private func jobIdParam(_ request: ControlProtocol.Request) -> String? {
+    /// `id` from the params: "" when absent, nil after refusing the request. `allowEmpty` takes an
+    /// explicit "" as the job without an id.
+    private func jobIdParam(_ request: ControlProtocol.Request, allowEmpty: Bool = false) -> String? {
         guard let raw = request.params["id"] else { return "" }
+        if allowEmpty, raw as? String == "" { return "" }
         guard let id = raw as? String, JobSpec.isValidId(id) else {
             fail(request, "id must be 1-\(JobSpec.idLimit) letters, digits, '.', '_' or '-'")
             return nil
@@ -812,12 +813,12 @@ final class ControlSession {
         reply(request, ["jobs": jobs.map(\.wire), "job": JobDisplay.headline(jobs)?.wire ?? NSNull()])
     }
 
-    /// Without `id`, clears every job of the session.
+    /// Without `id`, clears every job of the session; `id: ""` clears only the job without an id.
     private func jobClear(_ request: ControlProtocol.Request) {
         guard isLocal else { return fail(request, "local clients only") }
         let id: String?
         if request.params["id"] == nil { id = nil } else {
-            guard let given = jobIdParam(request) else { return }
+            guard let given = jobIdParam(request, allowEmpty: true) else { return }
             id = given
         }
         guard let session = requestedSession(request) else { return }

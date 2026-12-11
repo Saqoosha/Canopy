@@ -198,9 +198,6 @@ final class OpenSession: Identifiable, Hashable {
     /// it from `session_state`.
     var jobs: [JobSnapshot] = []
 
-    /// The one job a reader that knows a single job is shown (`JobDisplay.headline`).
-    var job: JobSnapshot? { JobDisplay.headline(jobs) }
-
     /// A mirror's peer name as its home Mac's roster reports it. The local
     /// `PeerNameStore` cannot see it: the CLI runs on the other Mac.
     var mirrorPeerName: String?

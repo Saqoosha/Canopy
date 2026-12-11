@@ -28,7 +28,7 @@ function namesPath(command, path) {
 }
 
 // A Bash call that starts something long: detached or backgrounded. `run_in_background` counts too.
-// A job-watch registration shows its finish time in Canopy (skills/job-watch).
+// A job-watch registration shows the job in Canopy (skills/job-watch).
 export const LONG_JOB = /\bnohup\b|\bsetsid\b|\btmux\s+new(?:-session)?\b[^|;]*\s-d\b|\bscreen\s+-d?m\w*\b|\bssh\b[^|;]*&\s*$/m
 export const JOB_NUDGE = 'This looks like a long-running job. Unless it is already registered, register it with the job-watch skill '
   + 'so Canopy shows it: with a probe if it reports progress as N/M (or a count with a known total), else without one. '

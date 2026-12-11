@@ -44,9 +44,12 @@ struct MacroPadUnreadTracker {
     struct Snapshot {
         let id: UUID
         let isThinking: Bool
-        /// The session's registered job is done (`JobWatcher`): finishing one marks
+        /// Every registered job is done (`JobWatcher`): the last one finishing marks
         /// the session unread the way a finished turn does.
         var jobDone = false
+        /// How many jobs are done. When given, `jobDone` turning true marks only if this
+        /// rose too: clearing the last running job leaves the rest done, and nothing finished.
+        var doneCount: Int? = nil
     }
 
     /// How long ago the most recent presence signal — OS-level input on any
@@ -105,6 +108,7 @@ struct MacroPadUnreadTracker {
 
     private var wasThinking: [UUID: Bool] = [:]
     private var wasJobDone: [UUID: Bool] = [:]
+    private var wasDoneCount: [UUID: Int] = [:]
 
 
     /// What one `update` actually did, as distinct from what the set looks
@@ -218,14 +222,17 @@ struct MacroPadUnreadTracker {
         let live = Set(sessions.map(\.id))
         wasThinking = wasThinking.filter { live.contains($0.key) }
         wasJobDone = wasJobDone.filter { live.contains($0.key) }
+        wasDoneCount = wasDoneCount.filter { live.contains($0.key) }
         marks = marks.filter { live.contains($0.key) }
 
         for session in sessions {
             let turnFinished = (wasThinking[session.id] ?? false) && !session.isThinking
             wasThinking[session.id] = session.isThinking
             // First sight counts as "already done": a GUI relaunch must not re-mark old jobs.
-            let jobFinished = !(wasJobDone[session.id] ?? session.jobDone) && session.jobDone
+            let rose = session.doneCount.map { $0 > (wasDoneCount[session.id] ?? $0) } ?? true
+            let jobFinished = !(wasJobDone[session.id] ?? session.jobDone) && session.jobDone && rose
             wasJobDone[session.id] = session.jobDone
+            wasDoneCount[session.id] = session.doneCount
             let finished = turnFinished || jobFinished
             if finished {
                 // `marked` reports the ARMING, not a set transition, and the
@@ -311,6 +318,7 @@ struct MacroPadUnreadTracker {
         marks.removeAll()
         wasThinking.removeAll()
         wasJobDone.removeAll()
+        wasDoneCount.removeAll()
     }
 }
 
@@ -988,7 +996,8 @@ final class MacroPadController {
 
         let outcome = tracker.update(
             openSessions.map {
-                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: !$0.jobs.isEmpty && $0.jobs.allSatisfy { $0.state == .done })
+                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: JobDisplay.allDone($0.jobs),
+                                              doneCount: $0.jobs.filter { $0.state == .done }.count)
             },
             lastInteractedSessionId: lastInteractedSessionId,
             interactionSeq: interactionSeq,

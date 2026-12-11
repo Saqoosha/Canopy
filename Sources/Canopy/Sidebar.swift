@@ -1210,9 +1210,7 @@ private struct SidebarRowView: View {
     }
 }
 
-/// One bar per job, sharing the row's width. Tracks are a neutral grey, so the
-/// bars read on every row fill (none, pane, focused pane) without adding a hue
-/// the activity dot would compete with.
+/// One bar per job, sharing the row's width.
 private struct JobBars: View {
     let jobs: [JobSnapshot]
 

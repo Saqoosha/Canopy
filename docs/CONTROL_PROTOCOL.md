@@ -228,17 +228,18 @@ up to 16 jobs, told apart by `id`.
   `sessionId`, `label`, and optional `id` (1-40 letters, digits, `.`, `_`, `-`; absent names the
   session's one job without an id), `probe` (a shell command printing `N/M`, or a count when
   `total` is given; absent registers an uncounted job, which is `running` until `job_done` and
-  takes no `total` or `stallMinutes`), `host` (run the probe over ssh there), `total`, `interval`
+  takes no `host`, `total` or `stallMinutes`), `host` (run the probe over ssh there), `total`, `interval`
   (seconds, default 150, at least 30), `stallMinutes` and `wake` (default false: also start a turn
   in the session when the job becomes `done` or `stalled`, at most once each per registration,
   once the session is idle; a closed pane's session is held for it for up to 6 hours). Replaces the
-  session's job with the same `id`. Reply: `{"job": {...}, "wake": true|false}`, with one element
+  session's job with the same `id`, and drops the session's finished jobs that owe no turn. Reply: `{"job": {...}, "wake": true|false}`, with one element
   of the session row's `jobs`. A daemon from before `wake` replies without that key.
 - `job_list`. Params: `key` or `sessionId`. Reply: `{"jobs": [...], "job": {...} | null}`. A daemon
   from before `jobs` replies with `job` alone.
 - `job_clear` (local clients only). Params: `key` or `sessionId`, and optional `id`; without it every
-  job of the session is cleared. Reply: `{"cleared": true|false}`.
-- `job_done` (local clients only). Params: `key` or `sessionId`, and optional `id`. Marks an
+  job of the session is cleared, and `""` clears only the job without an id. Reply: `{"cleared": true|false}`.
+- `job_done` (local clients only). Params: `key` or `sessionId`, and optional `id` (absent: the job
+  without an id). Marks an
   uncounted job `done`, which pushes and wakes as a counted job reaching its total does. Reply:
   `{"job": {...}}`; an error for a job with a probe or no such job.
 

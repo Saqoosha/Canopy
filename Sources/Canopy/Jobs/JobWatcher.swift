@@ -25,14 +25,16 @@ struct JobSpec: Codable, Equatable {
     /// before the field) reads as false.
     var wake: Bool? = nil
     /// `--id`; nil (a registration from before the field, or none given) is the session's
-    /// one unnamed job, which a new unnamed registration replaces as before.
+    /// one unnamed job, which a new unnamed registration replaces.
     var jobId: String? = nil
 
     var id: String { jobId ?? "" }
-    /// The watcher's key: a session's jobs are told apart by id.
-    var key: String { resumeId + "\n" + id }
+    var key: String { Self.key(resumeId: resumeId, id: id) }
 
-    /// Letters, digits, `.`, `_` and `-`: it is typed on a command line and shown nowhere.
+    /// The watcher's key: a session's jobs are told apart by id. `isValidId` keeps a newline out of an id.
+    static func key(resumeId: String, id: String) -> String { resumeId + "\n" + id }
+
+    /// Letters, digits, `.`, `_` and `-`: it is typed on a command line.
     static func isValidId(_ id: String) -> Bool {
         !id.isEmpty && id.count <= idLimit && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
@@ -204,7 +206,7 @@ final class JobWatcher {
     private var running: Set<String> = []
     private var missingSince: [String: Date] = [:]
     /// Bumped by every registration and never reset, so a probe started for an earlier
-    /// registration of the same spec cannot land in the new one.
+    /// registration of the same key cannot land in the new one.
     private var generations: [String: Int] = [:]
     private var wakeRetrying: Set<String> = []
 
@@ -237,10 +239,9 @@ final class JobWatcher {
     /// already holds `JobSpec.perSessionLimit` other jobs.
     func watch(_ spec: JobSpec) -> JobSnapshot? {
         let key = spec.key
-        if tracks[key] == nil, tracks.values.filter({ $0.spec.resumeId == spec.resumeId }).count >= JobSpec.perSessionLimit {
-            return nil
-        }
-        tracks[key] = JobTrack(spec: spec)
+        guard let next = Self.registering(spec, into: tracks, at: Date()) else { return nil }
+        for gone in Set(tracks.keys).subtracting(next.keys) { drop(gone) }
+        tracks = next
         generations[key, default: 0] += 1
         missingSince[key] = nil
         save()
@@ -252,7 +253,7 @@ final class JobWatcher {
     /// Clears the job `id`, or with nil every job of the session. Whether any was there.
     @discardableResult
     func clear(resumeId: String, id: String? = nil) -> Bool {
-        let keys = tracks.filter { $0.value.spec.resumeId == resumeId && (id == nil || $0.value.spec.id == id) }.map(\.key)
+        let keys = Self.keys(of: tracks, resumeId: resumeId, id: id)
         for key in keys { drop(key) }
         guard !keys.isEmpty else { return false }
         save()
@@ -263,8 +264,7 @@ final class JobWatcher {
     /// `job done` for an uncounted job: pushes and wakes as a counted job reaching its total does.
     /// Nil when the session has no job `id`; the snapshot unchanged when it is counted or done.
     func markDone(resumeId: String, id: String) -> JobSnapshot? {
-        let key = JobSpec(resumeId: resumeId, label: "", probe: nil, host: nil, total: nil,
-                          interval: 0, stallMinutes: nil, jobId: id.isEmpty ? nil : id).key
+        let key = JobSpec.key(resumeId: resumeId, id: id)
         guard var track = tracks[key] else { return nil }
         let previous = track.markDone(at: Date())
         tracks[key] = track
@@ -280,9 +280,36 @@ final class JobWatcher {
     /// A session's jobs, in the order they were registered.
     func snapshots(resumeId: String) -> [JobSnapshot] {
         let now = Date()
-        return tracks.values.filter { $0.spec.resumeId == resumeId }
+        return Self.ordered(tracks, resumeId: resumeId).map { $0.snapshot(now: now) }
+    }
+
+    // MARK: Pure rules over the tracks
+
+    /// The tracks after registering `spec`, or nil when the session is full. A job of the same id is
+    /// replaced and keeps its place in the row. The session's finished jobs that owe no turn are
+    /// dropped first: they have been seen or pushed, and a new job should not bring their bars back.
+    nonisolated static func registering(_ spec: JobSpec, into tracks: [String: JobTrack], at now: Date) -> [String: JobTrack]? {
+        var next = tracks.filter { key, track in
+            key == spec.key || track.spec.resumeId != spec.resumeId || track.lastState != .done || track.wakePending != nil
+        }
+        if next[spec.key] == nil, next.values.filter({ $0.spec.resumeId == spec.resumeId }).count >= JobSpec.perSessionLimit {
+            return nil
+        }
+        var track = JobTrack(spec: spec, at: now)
+        if let replaced = next[spec.key]?.registeredAt { track.registeredAt = replaced }
+        next[spec.key] = track
+        return next
+    }
+
+    /// The keys `clear` removes: the job `id`, or with nil every job of the session.
+    nonisolated static func keys(of tracks: [String: JobTrack], resumeId: String, id: String?) -> [String] {
+        tracks.filter { $0.value.spec.resumeId == resumeId && (id == nil || $0.value.spec.id == id) }.map(\.key)
+    }
+
+    /// A session's tracks in the order they were first registered.
+    nonisolated static func ordered(_ tracks: [String: JobTrack], resumeId: String) -> [JobTrack] {
+        tracks.values.filter { $0.spec.resumeId == resumeId }
             .sorted { ($0.registeredAt ?? .distantPast, $0.spec.id) < ($1.registeredAt ?? .distantPast, $1.spec.id) }
-            .map { $0.snapshot(now: now) }
     }
 
     /// Writes the session's jobs to its row, when it is open and they changed.
@@ -339,6 +366,7 @@ final class JobWatcher {
             let since = missingSince[key] ?? Date()
             missingSince[key] = since
             if Date().timeIntervalSince(since) > Self.orphanSeconds {
+                logger.notice("job dropped: session \(resumeId.prefix(8), privacy: .public) gone, id '\(track.spec.id, privacy: .public)', state \(track.lastState?.rawValue ?? "-", privacy: .public), owed \(track.wakePending?.rawValue ?? "-", privacy: .public)")
                 drop(key)
                 save()
             }
@@ -433,7 +461,7 @@ final class JobWatcher {
     nonisolated static let wakePrefix = "[Canopy job-watch]"
 
     /// The turn's text. It arrives as a user message, so it says that nobody typed it.
-    static func wakeText(_ job: JobSnapshot, reached state: JobState) -> String {
+    nonisolated static func wakeText(_ job: JobSnapshot, reached state: JobState) -> String {
         // One line and no quotes: the label is the session's own text, inside a user message.
         let label = job.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacingOccurrences(of: "\"", with: "'")
         let what = state == .done && job.uncounted

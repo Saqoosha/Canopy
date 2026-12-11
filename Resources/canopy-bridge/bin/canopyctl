@@ -130,7 +130,9 @@ def main(argv):
         jp = job_sub.add_parser(name, help=f"job_{name}")
         jp.add_argument("--session-id", required=True)
         if name == "clear":
-            jp.add_argument("--id", help="the job to clear; without it, every job of the session")
+            jp.add_argument(
+                "--id", help='the job to clear ("" for the one without an id); without it, every job'
+            )
         if name == "done":
             jp.add_argument("--id", help="the uncounted job that finished; without it, the one with no id")
 
@@ -413,7 +415,9 @@ def build(args):
         return "show_session", params
     if args.cmd == "job":
         params = {"sessionId": args.session_id}
-        if getattr(args, "id", None):
+        # An empty --id is sent as is: the daemon refuses it, except on clear, where it names
+        # the job without an id. Dropping it would widen a clear to every job.
+        if getattr(args, "id", None) is not None:
             params["id"] = args.id
         if args.job_cmd != "watch":
             return f"job_{args.job_cmd}", params

@@ -5,7 +5,7 @@ description: Register long-running jobs (training, rendering, encoding, batch pr
 
 # Show a long job's finish time in Canopy
 
-Canopy runs a probe you give it every few minutes, without you, and shows the job's progress as a bar under this session's sidebar row, one bar per job, with the earliest finish time on the right. The phone shows the job that finishes first, or the one that stalled. If the count stops moving, the row turns red, moves to Needs you, and the phone gets one push. When it reaches the total, the phone gets one push.
+Canopy runs a probe you give it every few minutes, without you, and shows the job's progress as a bar under this session's sidebar row, one bar per job, with the earliest finish time on the right. The phone shows a stalled job first, else the one that finishes first. If the count stops moving, the row turns red, moves to Needs you, and the phone gets one push. When it reaches the total, the phone gets one push.
 
 ## Register right after starting the job
 
@@ -86,7 +86,7 @@ canopyctl job clear --session-id "${CLAUDE_SESSION_ID}" --id train   # one job
 canopyctl job clear --session-id "${CLAUDE_SESSION_ID}"              # every job of this session
 ```
 
-Finished jobs stop holding the session by themselves, and their bars go once the row has been seen. Clear a job you abandon, or this session stays open.
+Finished jobs stop holding the session by themselves. Their bars stay while other jobs run, go once all are done and the row has been seen, and the next registration drops them. Clear a job you abandon, or this session stays open. `--id ""` clears only the job registered without an id.
 
 ## Limits
 

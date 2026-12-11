@@ -35,8 +35,7 @@ struct RosterSnapshot: Codable, Equatable {
         let live: Bool
         /// `OpenSession.attentionLine`; absent while nil.
         let attentionLine: String?
-        /// `OpenSession.job`, the headline of `jobs`, for a phone or Mac older than the list;
-        /// absent while nil.
+        /// The headline of `jobs` (`JobDisplay.headline`), for a reader that shows one; absent while nil.
         let job: JobSnapshot?
         /// `OpenSession.jobs`; absent while empty.
         let jobs: [JobSnapshot]?
@@ -88,7 +87,7 @@ struct RosterSnapshot: Codable, Equatable {
             live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? true
             attentionLine = try c.decodeIfPresent(String.self, forKey: .attentionLine)
             job = try c.decodeIfPresent(JobSnapshot.self, forKey: .job)
-            jobs = try c.decodeIfPresent([JobSnapshot].self, forKey: .jobs)
+            jobs = try c.decodeIfPresent([JobSnapshot].self, forKey: .jobs).map { Array($0.prefix(JobSpec.perSessionLimit)) }
             peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
         }
     }

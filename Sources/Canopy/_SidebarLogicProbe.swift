@@ -4525,18 +4525,21 @@ enum SidebarLogicProbe {
                        && unmatched.project == "P")
             // A mirror's peer name and job live on its home Mac and reach this one in the roster.
             let remoteJob = JobSnapshot(label: "train", done: 3, total: 10, etaAt: nil, state: .running, stalledSince: nil)
+            var evalJob = JobSnapshot(label: "eval", done: 1, total: 4, etaAt: nil, state: .measuring, stalledSince: nil)
+            evalJob.id = "eval"
+            let remoteJobs = [remoteJob, evalJob]
             store.remoteClock = Date()
             store.noteRemoteState(machineId: "M2", snapshot: RosterSnapshot(
                 machineId: "M2", displayName: "studio", publishedAt: Int(Date().timeIntervalSince1970), sessionPct: 0, weeklyPct: 0,
                 panes: [RosterSnapshot.Pane(sessionId: "H1", resumeId: "cli-id", paneIndex: 0, title: "Named there", project: "Moved",
                                             state: "working", stateSince: 0, contextPct: 0, model: "", messageCount: 0, live: true,
-                                            jobs: [remoteJob], peerName: "moved-ab")]))
+                                            jobs: remoteJobs, peerName: "moved-ab")]))
             record("mirror row: a mirror shows its home Mac's peer name",
                    store.peerName(for: started) == "moved-ab", "\(String(describing: store.peerName(for: started)))")
-            record("mirror row: a mirror shows its home Mac's job",
-                   started.job == remoteJob)
+            record("mirror row: a mirror shows every job of its home Mac",
+                   started.jobs == remoteJobs)
             record("mirror row: a mirror the roster does not list has neither",
-                   store.peerName(for: unmatched) == nil && unmatched.job == nil)
+                   store.peerName(for: unmatched) == nil && unmatched.jobs.isEmpty)
             let freshRoster = RosterSnapshot(
                 machineId: "M2", displayName: "studio", publishedAt: Int(Date().timeIntervalSince1970), sessionPct: 0, weeklyPct: 0,
                 panes: [])
@@ -4545,11 +4548,11 @@ enum SidebarLogicProbe {
             store.remoteClock = Date()
             store.expireMirrorState()
             record("mirror row: a fresh roster keeps the mirror's job and peer name",
-                   started.job == remoteJob && store.peerName(for: started) == "moved-ab")
+                   started.jobs == remoteJobs && store.peerName(for: started) == "moved-ab")
             store.remoteClock = Date().addingTimeInterval(RemoteRosterWatcher.staleThreshold + 1)
             store.expireMirrorState()
             record("mirror row: a stale roster drops the mirror's job and peer name",
-                   started.job == nil && store.peerName(for: started) == nil)
+                   started.jobs.isEmpty && store.peerName(for: started) == nil)
             store.remoteRosters = [:]
             store.remoteMachineIds = []
             store.remoteClock = Date()
@@ -4557,9 +4560,9 @@ enum SidebarLogicProbe {
                 machineId: "M2", displayName: "studio", publishedAt: 0, sessionPct: 0, weeklyPct: 0,
                 panes: [RosterSnapshot.Pane(sessionId: "H1", resumeId: "cli-id", paneIndex: 0, title: "Named there", project: "Moved",
                                             state: "working", stateSince: 0, contextPct: 0, model: "", messageCount: 0, live: true,
-                                            jobs: [remoteJob], peerName: "moved-ab")]))
+                                            jobs: remoteJobs, peerName: "moved-ab")]))
             record("mirror row: a stale snapshot does not bring the job back",
-                   started.job == nil && store.peerName(for: started) == nil)
+                   started.jobs.isEmpty && store.peerName(for: started) == nil)
             let namedPane = RosterSnapshot.Pane(sessionId: "s", resumeId: "r", paneIndex: 0, title: "t", project: "p",
                                                 state: "idle", stateSince: 0, contextPct: 0, model: "", messageCount: 0,
                                                 live: true, peerName: "n-1")
