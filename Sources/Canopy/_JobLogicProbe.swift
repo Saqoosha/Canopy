@@ -631,6 +631,16 @@ enum JobLogicProbe {
         record("pr486: a finished job that still owes a turn is kept",
                add(owing, spec("A", "extra"), at: 100) == nil, "")
 
+        var quiet = JobTrack(spec: JobSpec(resumeId: "r", label: "A", probe: "p", host: nil, total: nil, interval: 600,
+                                           stallMinutes: 15), at: t0)
+        _ = quiet.read(output: "1/10", exitStatus: 0, at: t0)
+        _ = quiet.read(output: "2/10", exitStatus: 0, at: t0.addingTimeInterval(60))
+        _ = quiet.read(output: "2/10", exitStatus: 0, at: t0.addingTimeInterval(600))
+        record("pr486: another job's update does not call this one stalled before its own reading",
+               quiet.snapshot(now: t0.addingTimeInterval(17 * 60)).state != .stalled
+                   && quiet.read(output: "2/10", exitStatus: 0, at: t0.addingTimeInterval(20 * 60)) != nil
+                   && quiet.snapshot(now: t0.addingTimeInterval(20 * 60)).state == .stalled, "")
+
         let rows = [loose, { var l = loose; l.id = "b"; return l }()]
         record("pr486: several uncounted jobs show their running time, not 計測中",
                JobDisplay.trailing(rows, now: t0.addingTimeInterval(600))?.top

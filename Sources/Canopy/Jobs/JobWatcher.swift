@@ -157,6 +157,11 @@ struct JobTrack: Codable, Equatable {
         } else {
             snap = JobEstimator.evaluate(label: spec.label, samples: samples, failures: failures,
                                          now: now, stallMinutes: spec.stallMinutes, previous: lastState)
+            // Another job's reading re-snapshots this one: only its own reading may call a stall.
+            if snap.state == .stalled, lastState != .stalled, let lastRun, lastRun < now {
+                snap = JobEstimator.evaluate(label: spec.label, samples: samples, failures: failures,
+                                             now: lastRun, stallMinutes: spec.stallMinutes, previous: lastState)
+            }
             snap.note = note
             snap.lastReadingAt = samples.last?.at
         }
