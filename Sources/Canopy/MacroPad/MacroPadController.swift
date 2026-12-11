@@ -988,7 +988,7 @@ final class MacroPadController {
 
         let outcome = tracker.update(
             openSessions.map {
-                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: $0.job?.state == .done)
+                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: !$0.jobs.isEmpty && $0.jobs.allSatisfy { $0.state == .done })
             },
             lastInteractedSessionId: lastInteractedSessionId,
             interactionSeq: interactionSeq,

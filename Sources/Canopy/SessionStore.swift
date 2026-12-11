@@ -359,7 +359,7 @@ final class SessionStore {
             guard let machineId = session.origin.mirrorTarget?.machineId else { continue }
             if remoteMachineIds.contains(machineId), let roster = remoteRosters[machineId],
                !RemoteRosterWatcher.isStale(roster, now: remoteClock) { continue }
-            if session.job != nil { session.job = nil }
+            if !session.jobs.isEmpty { session.jobs = [] }
             if session.mirrorPeerName != nil { session.mirrorPeerName = nil }
         }
     }
@@ -633,7 +633,7 @@ final class SessionStore {
                 session.isThinking = false
                 session.isAsking = false
                 session.isWaiting = false
-                if session.job != nil { session.job = nil }
+                if !session.jobs.isEmpty { session.jobs = [] }
                 if session.mirrorPeerName != nil { session.mirrorPeerName = nil }
                 continue
             }
@@ -644,7 +644,7 @@ final class SessionStore {
             session.statusBar.model = pane.model
             // The job and peer name live on the Mac that runs the CLI; a mirror has only these.
             let fresh = !RemoteRosterWatcher.isStale(snapshot, now: remoteClock)
-            if (fresh ? pane.job : nil) != session.job { session.job = fresh ? pane.job : nil }
+            if (fresh ? pane.allJobs : []) != session.jobs { session.jobs = fresh ? pane.allJobs : [] }
             if (fresh ? pane.peerName : nil) != session.mirrorPeerName { session.mirrorPeerName = fresh ? pane.peerName : nil }
             // A new session started from here carries a placeholder id until
             // the origin's CLI names it; follow the origin so Retry re-attaches.
@@ -1896,7 +1896,7 @@ final class SessionStore {
             session.isWaiting = activity == .background
             if row.attentionLine != session.attentionLine { session.attentionLine = row.attentionLine }
             if row.backgroundTasks != session.backgroundTaskCount { session.backgroundTaskCount = row.backgroundTasks }
-            if row.job != session.job { session.job = row.job }
+            if row.jobs != session.jobs { session.jobs = row.jobs }
             session.applyDaemonActivitySince(row.stateSince)
             if !row.model.isEmpty { session.statusBar.model = row.model }
             if let mode = PermissionMode(rawValue: row.permissionMode), mode != session.permissionMode {
@@ -1930,7 +1930,7 @@ final class SessionStore {
             if key != nil {
                 session.attentionLine = row.attentionLine
                 session.backgroundTaskCount = row.backgroundTasks
-                session.job = row.job
+                session.jobs = row.jobs
                 session.applyDaemonActivitySince(row.stateSince)
             }
             openSessions.append(session)
@@ -1956,7 +1956,7 @@ final class SessionStore {
             session.isWaiting = false
             session.backgroundTaskCount = 0
             session.attentionLine = nil
-            session.job = nil
+            session.jobs = []
             session.daemonActivitySince = nil
         }
         for row in plan.stoppedAdds where !row.cwd.isEmpty && !openSessions.contains(where: { $0.resumeId == row.resumeId }) {

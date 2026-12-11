@@ -114,9 +114,9 @@ enum JobLogicProbe {
 
         let dir = URL(fileURLWithPath: "/tmp/probe/job-held")
         let withJob = OpenSession(origin: .local(dir), resumeId: "job", title: "J", project: "P")
-        withJob.job = job(.running)
+        withJob.jobs = [job(.running)]
         let doneJob = OpenSession(origin: .local(dir), resumeId: "done", title: "D", project: "P")
-        doneJob.job = job(.done)
+        doneJob.jobs = [job(.done)]
         let carried = DaemonHeldSessions.capture([withJob, doneJob]) { _, _ in true }
         record("limits: a session held by its job is carried across a daemon restart",
                carried.entries.map(\.resumeId) == ["job"], "\(carried.entries.map(\.resumeId))")
@@ -159,11 +159,11 @@ enum JobLogicProbe {
 
         let stalled = JobSnapshot(label: "h7", done: 680, total: 1077, etaAt: nil, state: .stalled, stalledSince: t0)
         record("ship: an asking row keeps its question over a stall",
-               JobDisplay.secondLine(.asking, job: stalled, attentionLine: "Bash: make") == "Bash: make", "")
+               JobDisplay.secondLine(.asking, jobs: [stalled], attentionLine: "Bash: make") == "Bash: make", "")
         record("ship: an idle row with a stall shows the count",
-               JobDisplay.secondLine(.idle, job: stalled, attentionLine: nil) == "680/1077 で止まっている", "")
-        record("ship: an unread row shows its line", JobDisplay.secondLine(.unread, job: nil, attentionLine: "done") == "done", "")
-        record("ship: an idle row shows nothing", JobDisplay.secondLine(.idle, job: nil, attentionLine: "x") == nil, "")
+               JobDisplay.secondLine(.idle, jobs: [stalled], attentionLine: nil) == "680/1077 で止まっている", "")
+        record("ship: an unread row shows its line", JobDisplay.secondLine(.unread, jobs: [], attentionLine: "done") == "done", "")
+        record("ship: an idle row shows nothing", JobDisplay.secondLine(.idle, jobs: [], attentionLine: "x") == nil, "")
         let empty = JobSnapshot(label: "IG", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)
         record("ship: hover without a reading has no 0/0", JobDisplay.help(empty, now: t0) == "IG · 計測中", JobDisplay.help(empty, now: t0))
 
@@ -230,19 +230,21 @@ enum JobLogicProbe {
                    && JobDisplay.fraction(JobSnapshot(label: "x", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)) == 0, "")
 
         record("job display: an idle session with a running job draws as background",
-               JobDisplay.ringActivity(.idle, job: running) == .background, "")
+               JobDisplay.ringActivity(.idle, jobs: [running]) == .background, "")
         record("job display: an unread session with a job draws as background",
-               JobDisplay.ringActivity(.unread, job: measuring) == .background, "")
-        record("job display: asking stays asking over a stall", JobDisplay.ringActivity(.asking, job: stalled) == .asking, "")
-        record("job display: a stall draws as error over working", JobDisplay.ringActivity(.working, job: stalled) == .error, "")
-        record("job display: no job keeps the activity", JobDisplay.ringActivity(.idle, job: nil) == .idle, "")
+               JobDisplay.ringActivity(.unread, jobs: [measuring]) == .background, "")
+        record("job display: asking stays asking over a stall", JobDisplay.ringActivity(.asking, jobs: [stalled]) == .asking, "")
+        record("job display: a stall draws as error over working", JobDisplay.ringActivity(.working, jobs: [stalled]) == .error, "")
+        record("job display: no job keeps the activity", JobDisplay.ringActivity(.idle, jobs: []) == .idle, "")
         let doneJob = JobSnapshot(label: "x", done: 10, total: 10, etaAt: nil, state: .done, stalledSince: nil)
-        record("job display: a done job draws no ring", !JobDisplay.drawsRing(doneJob) && JobDisplay.drawsRing(running), "")
+        record("job display: all done shows jobs only until the row is seen",
+               !JobDisplay.showsJobs([doneJob], isUnread: false) && JobDisplay.showsJobs([doneJob], isUnread: true)
+                   && JobDisplay.showsJobs([doneJob, running], isUnread: false) && !JobDisplay.showsJobs([], isUnread: true), "")
 
         record("job display: a stalled job puts an idle row in Needs you",
-               JobDisplay.statusGroup(.idle, job: stalled) == .needsYou, "")
+               JobDisplay.statusGroup(.idle, jobs: [stalled]) == .needsYou, "")
         record("job display: a running job leaves the group alone",
-               JobDisplay.statusGroup(.idle, job: running) == .idle && JobDisplay.statusGroup(.working, job: running) == .working, "")
+               JobDisplay.statusGroup(.idle, jobs: [running]) == .idle && JobDisplay.statusGroup(.working, jobs: [running]) == .working, "")
 
         var tracker = MacroPadUnreadTracker()
         let id = UUID()
@@ -435,30 +437,36 @@ enum JobLogicProbe {
                "\(sent)")
         var localSent: [[String: Any]] = []
         let localControl = ControlSession(store: SessionStore(), isLocal: true, allowBypass: { false }) { localSent.append($0) }
-        localControl.handle(["type": "request", "id": "J3", "verb": "job_watch", "params": ["sessionId": "x", "label": "L"]])
-        record("job: job_watch needs a probe", localSent.first?["error"] as? String == "probe is required", "\(localSent)")
+        localControl.handle(["type": "request", "id": "J3", "verb": "job_watch", "params": ["sessionId": "x", "label": "L", "total": 5]])
+        record("multi job: an uncounted job takes no total", localSent.first?["error"] as? String == "total and stallMinutes need a probe",
+               "\(localSent)")
+        localControl.handle(["type": "request", "id": "J4", "verb": "job_watch",
+                             "params": ["sessionId": "x", "label": "L", "id": "a b"]])
+        record("multi job: job_watch refuses an id with a space",
+               (localSent.last?["error"] as? String)?.hasPrefix("id must be") == true, "\(localSent)")
     }
 
     private static func wire(_ record: (String, Bool, String) -> Void) {
         let job = JobSnapshot(label: "IG LOD", done: 328, total: 793, etaAt: Date(timeIntervalSince1970: 1_003_300),
                               state: .running, stalledSince: nil, note: "ssh の認証に失敗")
-        func row(_ job: JobSnapshot?) -> ControlProtocol.SessionRow {
+        func row(_ job: JobSnapshot?) -> ControlProtocol.SessionRow { rows(job.map { [$0] } ?? []) }
+        func rows(_ jobs: [JobSnapshot]) -> ControlProtocol.SessionRow {
             ControlProtocol.SessionRow(key: "k", resumeId: "r", title: "t", project: "p", cwd: "/", state: "background",
                                        running: true, clients: 0, lastActiveAt: 0, model: "", messageCount: 0,
-                                       permissionMode: "default", accountId: nil, job: job)
+                                       permissionMode: "default", accountId: nil, jobs: jobs)
         }
         let back = ControlProtocol.SessionRow(wire: row(job).wire)
-        record("job wire: SessionRow round-trips job", back?.job == job, "\(String(describing: back?.job))")
+        record("job wire: SessionRow round-trips job", back?.jobs == [job], "\(String(describing: back?.jobs))")
         let jobWire = row(job).wire["job"] as? [String: Any]
         record("job wire: etaAt is unix seconds", jobWire?["etaAt"] as? Int == 1_003_300, "\(String(describing: jobWire))")
         record("job wire: an absent job leaves no key", row(nil).wire["job"] == nil, "")
         let stalled = JobSnapshot(label: "h7", done: 680, total: 1077, etaAt: nil, state: .stalled,
                                   stalledSince: Date(timeIntervalSince1970: 1_000_600))
-        record("job wire: a stalled job round-trips", ControlProtocol.SessionRow(wire: row(stalled).wire)?.job == stalled, "")
+        record("job wire: a stalled job round-trips", ControlProtocol.SessionRow(wire: row(stalled).wire)?.jobs == [stalled], "")
 
         let pane = RosterSnapshot.Pane(sessionId: "s", resumeId: "r", paneIndex: 0, title: "t", project: "p",
                                        state: "background", stateSince: 1, contextPct: 0, model: "", messageCount: 0,
-                                       live: true, attentionLine: "Bash: make", job: job)
+                                       live: true, attentionLine: "Bash: make", jobs: [job])
         let encoded = (try? JSONEncoder().encode(pane)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let paneJob = encoded?["job"] as? [String: Any]
         record("roster: pane encodes job and attentionLine with etaAt as Int seconds",
@@ -469,6 +477,113 @@ enum JobLogicProbe {
         let old = #"{"sessionId":"s","paneIndex":0,"title":"t","project":"p","state":"idle","stateSince":1,"contextPct":0,"model":"","messageCount":0}"#
         let oldPane = try? JSONDecoder().decode(RosterSnapshot.Pane.self, from: Data(old.utf8))
         record("roster: old pane JSON without the keys decodes", oldPane != nil && oldPane?.job == nil && oldPane?.attentionLine == nil, "")
+        multiJob(record, job: job, stalled: stalled, rows: rows)
+    }
+
+    /// Several jobs per session, and jobs without a probe.
+    private static func multiJob(_ record: (String, Bool, String) -> Void, job: JobSnapshot, stalled: JobSnapshot,
+                                 rows: ([JobSnapshot]) -> ControlProtocol.SessionRow) {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var named = job
+        named.id = "train"
+        var loose = JobSnapshot(label: "presets", done: 0, total: 0, etaAt: nil, state: .running, stalledSince: nil)
+        loose.uncounted = true
+        loose.id = "presets"
+        loose.startedAt = t0
+        let wire = rows([named, stalled, loose]).wire
+        record("multi job: SessionRow round-trips every job in order",
+               ControlProtocol.SessionRow(wire: wire)?.jobs == [named, stalled, loose], "\(String(describing: wire["jobs"]))")
+        record("multi job: the row also carries the headline as job, for an older reader",
+               (wire["job"] as? [String: Any])?["label"] as? String == "h7", "\(String(describing: wire["job"]))")
+        var oldWire = wire
+        oldWire["jobs"] = nil
+        record("multi job: a row from an older daemon reads its one job",
+               JobSnapshot.list(wire: oldWire) == [stalled], "\(JobSnapshot.list(wire: oldWire))")
+        record("multi job: no jobs leave neither key", rows([]).wire["jobs"] == nil && rows([]).wire["job"] == nil, "")
+
+        let pane = RosterSnapshot.Pane(sessionId: "s", resumeId: "r", paneIndex: 0, title: "t", project: "p",
+                                       state: "background", stateSince: 1, contextPct: 0, model: "", messageCount: 0,
+                                       live: true, jobs: [named, loose])
+        let back = (try? JSONEncoder().encode(pane)).flatMap { try? JSONDecoder().decode(RosterSnapshot.Pane.self, from: $0) }
+        record("multi job: a roster pane round-trips its jobs and names the headline",
+               back?.allJobs == [named, loose] && back?.job == named, "\(String(describing: back?.allJobs))")
+        var oldJSON = (try? JSONEncoder().encode(pane)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        oldJSON?["jobs"] = nil
+        let onlyJob = oldJSON.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            .flatMap { try? JSONDecoder().decode(RosterSnapshot.Pane.self, from: $0) }
+        record("multi job: a pane from an older Mac, with only job, reads as that one job",
+               onlyJob?.allJobs == [named], "\(String(describing: onlyJob?.allJobs))")
+
+        // Headline: a stall, then the earliest finish, then measuring or uncounted, then unknown, then done.
+        func snap(_ label: String, _ state: JobState, eta: TimeInterval? = nil) -> JobSnapshot {
+            JobSnapshot(label: label, done: 1, total: 10, etaAt: eta.map { t0.addingTimeInterval($0) }, state: state,
+                        stalledSince: state == .stalled ? t0 : nil)
+        }
+        let late = snap("late", .running, eta: 7200), early = snap("early", .running, eta: 600)
+        record("multi job: the headline is the earliest finish",
+               JobDisplay.headline([late, early, snap("m", .measuring)])?.label == "early", "")
+        record("multi job: a stall heads the row over any finish time",
+               JobDisplay.headline([early, snap("s", .stalled)])?.label == "s", "")
+        record("multi job: done heads only when every job is",
+               JobDisplay.headline([snap("d", .done), snap("u", .unknown)])?.label == "u"
+                   && JobDisplay.headline([snap("d1", .done), snap("d2", .done)])?.label == "d1", "")
+
+        let cal = Calendar(identifier: .gregorian)
+        let trailing = JobDisplay.trailing([late, early, loose], now: t0, calendar: cal)
+        record("multi job: the right edge shows the earliest finish over the count",
+               trailing?.top == JobDisplay.timeLabel(early.etaAt!, now: t0, calendar: cal) && trailing?.bottom == "3 本"
+                   && trailing?.isAlert == false, "\(String(describing: trailing))")
+        let stallEdge = JobDisplay.trailing([early, stalled], now: stalled.stalledSince!.addingTimeInterval(720), calendar: cal)
+        record("multi job: a stall shows its time in red over the count",
+               stallEdge?.top == "停止 12m" && stallEdge?.bottom == "2 本" && stallEdge?.isAlert == true,
+               "\(String(describing: stallEdge))")
+        let allDone = JobDisplay.trailing([snap("a", .done), snap("b", .done)], now: t0, calendar: cal)
+        record("multi job: all done shows the count done", allDone?.top == "完了" && allDone?.bottom == "2/2", "")
+        record("multi job: a stall's line names the job when there are others",
+               JobDisplay.secondLine(.idle, jobs: [early, stalled], attentionLine: nil) == "h7 が 680/1077 で止まっている", "")
+        record("multi job: one uncounted job shows its running time",
+               JobDisplay.trailing([loose], now: t0.addingTimeInterval(3 * 3600), calendar: cal)?.top
+                   == ActivityClock.elapsed(since: t0, now: t0.addingTimeInterval(3 * 3600)), "")
+        record("multi job: bars follow each job's state",
+               JobDisplay.bar(loose) == .striped && JobDisplay.bar(stalled) == .stalled(680.0 / 1077)
+                   && JobDisplay.bar(snap("d", .done)) == .done && JobDisplay.bar(snap("m", .measuring)) == .progress(0.1)
+                   && JobDisplay.bar(JobSnapshot(label: "x", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)) == .empty, "")
+        record("multi job: a stall in any job turns the dot to error and the row to Needs you",
+               JobDisplay.ringActivity(.idle, jobs: [early, stalled]) == .error
+                   && JobDisplay.statusGroup(.idle, jobs: [early, stalled]) == .needsYou, "")
+
+        // An uncounted job: running from registration, done by `job done`, which pushes and wakes once.
+        let spec = JobSpec(resumeId: "r", label: "presets", probe: nil, host: nil, total: nil, interval: 150,
+                           stallMinutes: nil, wake: true, jobId: "presets")
+        var track = JobTrack(spec: spec, at: t0)
+        record("multi job: an uncounted job starts running, uncounted, from its registration",
+               track.snapshot(now: t0).state == .running && track.snapshot(now: t0).uncounted
+                   && track.snapshot(now: t0).startedAt == t0 && track.snapshot(now: t0).id == "presets", "")
+        let previous = track.markDone(at: t0.addingTimeInterval(60))
+        record("multi job: job done moves it running to done, which pushes and owes a turn",
+               previous == .running && JobWatcher.shouldPush(from: previous, to: .done)
+                   && track.snapshot(now: t0).state == .done && track.wakePending == .done, "")
+        record("multi job: a second job done changes nothing", track.markDone(at: t0.addingTimeInterval(120)) == nil, "")
+        var counted = JobTrack(spec: JobSpec(resumeId: "r", label: "L", probe: "p", host: nil, total: nil, interval: 150,
+                                             stallMinutes: nil))
+        record("multi job: job done does not finish a counted job", counted.markDone(at: t0) == nil, "")
+        record("multi job: an uncounted job holds its session while running, for a day",
+               JobWatcher.holdsSession([loose], now: t0.addingTimeInterval(23 * 3600))
+                   && !JobWatcher.holdsSession([loose], now: t0.addingTimeInterval(25 * 3600))
+                   && !JobWatcher.holdsSession([track.snapshot(now: t0)].map { var s = $0; s.wakeOwedAt = nil; return s }, now: t0), "")
+        record("multi job: any held job holds the session",
+               JobWatcher.holdsSession([snap("d", .done), early]) && !JobWatcher.holdsSession([snap("d", .done)]), "")
+
+        let oldSpec = #"{"resumeId":"r","label":"L","probe":"p","interval":150}"#
+        let decodedSpec = try? JSONDecoder().decode(JobSpec.self, from: Data(oldSpec.utf8))
+        record("multi job: a job saved before ids keys as the session's unnamed job",
+               decodedSpec?.key == "r\n" && decodedSpec?.id == "", "\(String(describing: decodedSpec))")
+        record("multi job: two ids of one session key apart",
+               spec.key != JobSpec(resumeId: "r", label: "x", probe: "p", host: nil, total: nil, interval: 150,
+                                   stallMinutes: nil, jobId: "train").key, "")
+        record("multi job: ids are short words", JobSpec.isValidId("real3-train_2.b") && !JobSpec.isValidId("a b")
+                   && !JobSpec.isValidId("") && !JobSpec.isValidId(String(repeating: "a", count: JobSpec.idLimit + 1))
+                   && !JobSpec.isValidId("ジョブ"), "")
     }
 
     private static func estimator(_ record: (String, Bool, String) -> Void) {

@@ -193,9 +193,13 @@ final class OpenSession: Identifiable, Hashable {
     /// `bg: N` badge. Written by the shim alongside `isWaiting`.
     var backgroundTaskCount: Int = 0
 
-    /// The registered long job's progress (`canopyctl job watch`). Written by
-    /// the daemon's `JobWatcher`; the GUI copies it from `session_state`.
-    var job: JobSnapshot?
+    /// The registered long jobs' progress (`canopyctl job watch`), in the order
+    /// they were registered. Written by the daemon's `JobWatcher`; the GUI copies
+    /// it from `session_state`.
+    var jobs: [JobSnapshot] = []
+
+    /// The one job a reader that knows a single job is shown (`JobDisplay.headline`).
+    var job: JobSnapshot? { JobDisplay.headline(jobs) }
 
     /// A mirror's peer name as its home Mac's roster reports it. The local
     /// `PeerNameStore` cannot see it: the CLI runs on the other Mac.

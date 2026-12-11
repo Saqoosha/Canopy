@@ -80,7 +80,8 @@ An open row, here and in `session_state`, may also carry:
 | `attentionLine` | One line naming the oldest pending permission request or question (the first question, Bash's description or command, a file tool's file name, or the tool name), else the first line of the last turn's final message; cut at 120 characters. Absent while there is none |
 | `backgroundTasks` | Running background Bash/Agent tasks. Absent while 0 |
 | `stateSince` | Unix seconds when the session entered its current status group: Needs you, Working, or Idle (which includes Done · unseen) |
-| `job` | The registered long job (`job_watch`): `label`, `done`, `total`, `state` (`measuring`, `running`, `stalled`, `unknown`, `done`), and while known `etaAt` (unix seconds), `stalledSince` (unix seconds) and `note` (why a reading is missing). Absent while no job is registered |
+| `jobs` | The registered long jobs (`job_watch`), in registration order. Each: `label`, `done`, `total`, `state` (`measuring`, `running`, `stalled`, `unknown`, `done`), and while known `etaAt` (unix seconds), `stalledSince` (unix seconds), `note` (why a reading is missing), `id` (absent for the job registered without one), `uncounted` (true for a job without a probe) and `startedAt` (unix seconds). Absent while no job is registered |
+| `job` | One of `jobs`, for a reader that shows one: a stalled job, else the earliest `etaAt`, else one measuring or uncounted, else one whose probe fails, else a done one. Absent while no job is registered |
 
 `scope: "recent"` lists past sessions, most recently active first. These are
 the rows `open_session`'s `resumeSessionId` continues. Without filters it
@@ -217,24 +218,33 @@ alert itself, and only Move pressed there lets the move go on, so this socket ca
 folder. The CLI's own trust file is outside Canopy's reach. A failure after `queued` raises a
 system notice on this Mac.
 
-### `job_watch`, `job_list`, `job_clear`
+### `job_watch`, `job_list`, `job_clear`, `job_done`
 
-A long job's progress, shown as a ring and a finish time on the session's sidebar row and on the
-phone (`docs/superpowers/specs/2026-11-21-job-eta-gauge-design.md`). One job per session.
+Long jobs' progress, shown as one bar per job under the session's sidebar row, with a finish time,
+and on the phone (`docs/superpowers/specs/2026-11-21-job-eta-gauge-design.md`). A session holds
+up to 16 jobs, told apart by `id`.
 
 - `job_watch` (local clients only: it runs a shell command on a timer). Params: `key` or
-  `sessionId`, `label`, `probe` (a shell command printing `N/M`, or a count when `total` is given),
-  and optional `host` (run the probe over ssh there), `total`, `interval` (seconds, default 150,
-  at least 30), `stallMinutes` and `wake` (default false: also start a turn in the session when the
-  job becomes `done` or `stalled`, at most once each per registration, once the session is idle; a
-  closed pane's session is held for it for up to 6 hours). Replaces the session's job. Reply: `{"job": {...}, "wake": true|false}`, with the session
-  row's `job` object. A daemon from before `wake` replies without that key.
-- `job_list`. Params: `key` or `sessionId`. Reply: `{"job": {...}}` or `{"job": null}`.
-- `job_clear` (local clients only). Params: `key` or `sessionId`. Reply: `{"cleared": true|false}`.
+  `sessionId`, `label`, and optional `id` (1-40 letters, digits, `.`, `_`, `-`; absent names the
+  session's one job without an id), `probe` (a shell command printing `N/M`, or a count when
+  `total` is given; absent registers an uncounted job, which is `running` until `job_done` and
+  takes no `total` or `stallMinutes`), `host` (run the probe over ssh there), `total`, `interval`
+  (seconds, default 150, at least 30), `stallMinutes` and `wake` (default false: also start a turn
+  in the session when the job becomes `done` or `stalled`, at most once each per registration,
+  once the session is idle; a closed pane's session is held for it for up to 6 hours). Replaces the
+  session's job with the same `id`. Reply: `{"job": {...}, "wake": true|false}`, with one element
+  of the session row's `jobs`. A daemon from before `wake` replies without that key.
+- `job_list`. Params: `key` or `sessionId`. Reply: `{"jobs": [...], "job": {...} | null}`. A daemon
+  from before `jobs` replies with `job` alone.
+- `job_clear` (local clients only). Params: `key` or `sessionId`, and optional `id`; without it every
+  job of the session is cleared. Reply: `{"cleared": true|false}`.
+- `job_done` (local clients only). Params: `key` or `sessionId`, and optional `id`. Marks an
+  uncounted job `done`, which pushes and wakes as a counted job reaching its total does. Reply:
+  `{"job": {...}}`; an error for a job with a probe or no such job.
 
 canopyd runs the probe at once and then every `interval`, saves registrations in
 `~/Library/Application Support/Canopy/jobs-<bundle id>.json`, and drops a job whose session has not
-been open for 15 minutes. A session whose job is measuring, running, stalled for under 6 hours, or `unknown` within 6 hours of its last count is not reaped when idle and is carried across a daemon restart, so closing its pane does not drop the job; a `done` job holds its session only while its `wake` turn is owed, under the same 6 hours. Over ssh it uses `SSH_AUTH_SOCK` from `~/.claude/settings.json`'s `env`.
+been open for 15 minutes. A session whose job is measuring, running, stalled for under 6 hours, or `unknown` within 6 hours of its last count is not reaped when idle and is carried across a daemon restart, so closing its pane does not drop the job; a `done` job holds its session only while its `wake` turn is owed, under the same 6 hours; an uncounted job holds it while running, for up to 24 hours from registration. Any one job that holds is enough. Over ssh it uses `SSH_AUTH_SOCK` from `~/.claude/settings.json`'s `env`.
 
 ### `send_message`
 

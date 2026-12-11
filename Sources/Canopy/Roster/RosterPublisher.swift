@@ -588,7 +588,7 @@ final class RosterPublisher {
                 messageCount: 0,
                 live: RosterSnapshot.isLive(session),
                 attentionLine: session.attentionLine,
-                job: session.job,
+                jobs: session.jobs,
                 peerName: PeerNameStore.shared.name(forResumeId: session.resumeId)))
         }
         // `OpenSession.ID` is a fresh UUID minted per process and never

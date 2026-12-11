@@ -4530,7 +4530,7 @@ enum SidebarLogicProbe {
                 machineId: "M2", displayName: "studio", publishedAt: Int(Date().timeIntervalSince1970), sessionPct: 0, weeklyPct: 0,
                 panes: [RosterSnapshot.Pane(sessionId: "H1", resumeId: "cli-id", paneIndex: 0, title: "Named there", project: "Moved",
                                             state: "working", stateSince: 0, contextPct: 0, model: "", messageCount: 0, live: true,
-                                            job: remoteJob, peerName: "moved-ab")]))
+                                            jobs: [remoteJob], peerName: "moved-ab")]))
             record("mirror row: a mirror shows its home Mac's peer name",
                    store.peerName(for: started) == "moved-ab", "\(String(describing: store.peerName(for: started)))")
             record("mirror row: a mirror shows its home Mac's job",
@@ -4557,7 +4557,7 @@ enum SidebarLogicProbe {
                 machineId: "M2", displayName: "studio", publishedAt: 0, sessionPct: 0, weeklyPct: 0,
                 panes: [RosterSnapshot.Pane(sessionId: "H1", resumeId: "cli-id", paneIndex: 0, title: "Named there", project: "Moved",
                                             state: "working", stateSince: 0, contextPct: 0, model: "", messageCount: 0, live: true,
-                                            job: remoteJob, peerName: "moved-ab")]))
+                                            jobs: [remoteJob], peerName: "moved-ab")]))
             record("mirror row: a stale snapshot does not bring the job back",
                    started.job == nil && store.peerName(for: started) == nil)
             let namedPane = RosterSnapshot.Pane(sessionId: "s", resumeId: "r", paneIndex: 0, title: "t", project: "p",
