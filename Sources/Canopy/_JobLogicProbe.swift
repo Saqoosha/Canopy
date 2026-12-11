@@ -161,7 +161,7 @@ enum JobLogicProbe {
         record("ship: an asking row keeps its question over a stall",
                JobDisplay.secondLine(.asking, jobs: [stalled], attentionLine: "Bash: make") == "Bash: make", "")
         record("ship: an idle row with a stall shows the count",
-               JobDisplay.secondLine(.idle, jobs: [stalled], attentionLine: nil) == "680/1077 で止まっている", "")
+               JobDisplay.secondLine(.idle, jobs: [stalled], attentionLine: nil) == "stalled at 680/1077", "")
         record("ship: an unread row shows its line", JobDisplay.secondLine(.unread, jobs: [], attentionLine: "done") == "done", "")
         record("ship: an idle row shows nothing", JobDisplay.secondLine(.idle, jobs: [], attentionLine: "x") == nil, "")
         let empty = JobSnapshot(label: "IG", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)
@@ -203,8 +203,8 @@ enum JobLogicProbe {
         }
         let now = at(21, 9, 45)
         record("job display: same-day time", JobDisplay.timeLabel(at(21, 10, 40), now: now, calendar: cal) == "10:40", "")
-        record("job display: next-day time says 明日",
-               JobDisplay.timeLabel(at(22, 1, 20), now: now, calendar: cal) == "明日 1:20",
+        record("job display: next-day time says tmrw",
+               JobDisplay.timeLabel(at(22, 1, 20), now: now, calendar: cal) == "tmrw 1:20",
                JobDisplay.timeLabel(at(22, 1, 20), now: now, calendar: cal))
 
         let running = JobSnapshot(label: "IG LOD", done: 328, total: 793, etaAt: at(21, 10, 40), state: .running, stalledSince: nil)
@@ -212,10 +212,10 @@ enum JobLogicProbe {
         record("job display: running shows time and percent", r.top == "10:40" && r.bottom == "41%" && !r.isAlert, "\(r)")
         let stalled = JobSnapshot(label: "h7", done: 680, total: 1077, etaAt: nil, state: .stalled, stalledSince: at(21, 9, 30))
         let s = JobDisplay.trailing(stalled, now: now, calendar: cal)
-        record("job display: stalled shows 停止 and minutes", s.top == "停止" && s.bottom == "15m" && s.isAlert, "\(s)")
+        record("job display: stalled shows stalled and minutes", s.top == "stalled" && s.bottom == "15m" && s.isAlert, "\(s)")
         let measuring = JobSnapshot(label: "IG LOD", done: 328, total: 793, etaAt: nil, state: .measuring, stalledSince: nil)
         let m = JobDisplay.trailing(measuring, now: now, calendar: cal)
-        record("job display: measuring shows 計測中 and percent", m.top == "計測中" && m.bottom == "41%" && !m.isAlert, "\(m)")
+        record("job display: measuring shows measuring and percent", m.top == "measuring" && m.bottom == "41%" && !m.isAlert, "\(m)")
         let unknown = JobSnapshot(label: "IG LOD", done: 328, total: 793, etaAt: nil, state: .unknown, stalledSince: nil,
                                   note: "ssh の認証に失敗")
         let u = JobDisplay.trailing(unknown, now: now, calendar: cal)
@@ -531,17 +531,17 @@ enum JobLogicProbe {
         let cal = Calendar(identifier: .gregorian)
         let trailing = JobDisplay.trailing([late, early, loose], now: t0, calendar: cal)
         record("multi job: the right edge shows the earliest finish over the count",
-               trailing?.top == JobDisplay.timeLabel(early.etaAt!, now: t0, calendar: cal) && trailing?.bottom == "3 本"
+               trailing?.top == JobDisplay.timeLabel(early.etaAt!, now: t0, calendar: cal) && trailing?.bottom == "3 jobs"
                    && trailing?.isAlert == false, "\(String(describing: trailing))")
         let stallEdge = JobDisplay.trailing([early, stalled], now: stalled.stalledSince!.addingTimeInterval(720), calendar: cal)
         record("multi job: a stall shows its time in red over the count",
-               stallEdge?.top == "停止 " + ActivityClock.elapsed(since: stalled.stalledSince!, now: stalled.stalledSince!.addingTimeInterval(720))
-                   && stallEdge?.bottom == "2 本" && stallEdge?.isAlert == true,
+               stallEdge?.top == "stalled " + ActivityClock.elapsed(since: stalled.stalledSince!, now: stalled.stalledSince!.addingTimeInterval(720))
+                   && stallEdge?.bottom == "2 jobs" && stallEdge?.isAlert == true,
                "\(String(describing: stallEdge))")
         let allDone = JobDisplay.trailing([snap("a", .done), snap("b", .done)], now: t0, calendar: cal)
-        record("multi job: all done shows the count done", allDone?.top == "完了" && allDone?.bottom == "2/2", "")
+        record("multi job: all done shows the count done", allDone?.top == "done" && allDone?.bottom == "2/2", "")
         record("multi job: a stall's line names the job when there are others",
-               JobDisplay.secondLine(.idle, jobs: [early, stalled], attentionLine: nil) == "h7 が 680/1077 で止まっている", "")
+               JobDisplay.secondLine(.idle, jobs: [early, stalled], attentionLine: nil) == "h7 stalled at 680/1077", "")
         record("multi job: one uncounted job shows its running time",
                JobDisplay.trailing([loose], now: t0.addingTimeInterval(3 * 3600), calendar: cal)?.top
                    == ActivityClock.elapsed(since: t0, now: t0.addingTimeInterval(3 * 3600)), "")
@@ -642,7 +642,7 @@ enum JobLogicProbe {
                    && quiet.snapshot(now: t0.addingTimeInterval(20 * 60)).state == .stalled, "")
 
         let rows = [loose, { var l = loose; l.id = "b"; return l }()]
-        record("pr486: several uncounted jobs show their running time, not 計測中",
+        record("pr486: several uncounted jobs show their running time, not measuring",
                JobDisplay.trailing(rows, now: t0.addingTimeInterval(600))?.top
                    == ActivityClock.elapsed(since: t0, now: t0.addingTimeInterval(600)), "")
         let running = JobSnapshot(label: "r", done: 3, total: 10, etaAt: t0, state: .running, stalledSince: nil)

@@ -5,14 +5,14 @@ import Foundation
 /// display-level override that never writes back to `SessionActivity`; the last job
 /// finishing does reach it, through the unread mark (`MacroPadUnreadTracker`).
 enum JobDisplay {
-    /// `H:mm` today, `明日 H:mm` tomorrow, `M/d H:mm` after that.
+    /// `H:mm` today, `tmrw H:mm` tomorrow, `M/d H:mm` after that.
     static func timeLabel(_ eta: Date, now: Date, calendar: Calendar = .current) -> String {
         let h = calendar.component(.hour, from: eta)
         let m = calendar.component(.minute, from: eta)
         let clock = String(format: "%d:%02d", h, m)
         if calendar.isDate(eta, inSameDayAs: now) { return clock }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(eta, inSameDayAs: tomorrow) {
-            return "明日 \(clock)"
+            return "tmrw \(clock)"
         }
         return "\(calendar.component(.month, from: eta))/\(calendar.component(.day, from: eta)) \(clock)"
     }
@@ -43,7 +43,8 @@ enum JobDisplay {
     /// other jobs; otherwise the attention line while the row is in Needs you or Done · unseen.
     static func secondLine(_ activity: SessionActivity, jobs: [JobSnapshot], attentionLine: String?) -> String? {
         if activity != .asking, activity != .error, let job = headline(jobs), job.state == .stalled {
-            return jobs.count > 1 ? "\(job.label) が \(stalledLine(job))" : stalledLine(job)
+            let line = "stalled at \(job.done)/\(job.total)"
+            return jobs.count > 1 ? "\(job.label) \(line)" : line
         }
         return SidebarStatusGroup.showsAttentionLine(activity) ? attentionLine : nil
     }
@@ -65,21 +66,21 @@ enum JobDisplay {
         -> (top: String, bottom: String?, isAlert: Bool)? {
         guard let head = headline(jobs) else { return nil }
         guard jobs.count > 1 else { return trailing(head, now: now, calendar: calendar) }
-        let count = "\(jobs.count) 本"
+        let count = "\(jobs.count) jobs"
         switch head.state {
         case .stalled:
             let since = head.stalledSince.map { " " + ActivityClock.elapsed(since: $0, now: now) } ?? ""
-            return ("停止" + since, count, true)
+            return ("stalled" + since, count, true)
         case .running where head.etaAt != nil:
             return (timeLabel(head.etaAt!, now: now, calendar: calendar), count, false)
         case .running where head.uncounted:
             return (trailing(head, now: now, calendar: calendar).top, count, false)
         case .running, .measuring:
-            return ("計測中", count, false)
+            return ("measuring", count, false)
         case .unknown:
             return ("—", count, false)
         case .done:
-            return ("完了", "\(jobs.count)/\(jobs.count)", false)
+            return ("done", "\(jobs.count)/\(jobs.count)", false)
         }
     }
 
@@ -87,19 +88,19 @@ enum JobDisplay {
     static func trailing(_ job: JobSnapshot, now: Date, calendar: Calendar = .current)
         -> (top: String, bottom: String?, isAlert: Bool) {
         if job.uncounted, job.state == .running {
-            return (job.startedAt.map { ActivityClock.elapsed(since: $0, now: now) } ?? "走行中", nil, false)
+            return (job.startedAt.map { ActivityClock.elapsed(since: $0, now: now) } ?? "running", nil, false)
         }
         switch job.state {
         case .running:
-            return (job.etaAt.map { timeLabel($0, now: now, calendar: calendar) } ?? "計測中", percent(job), false)
+            return (job.etaAt.map { timeLabel($0, now: now, calendar: calendar) } ?? "measuring", percent(job), false)
         case .measuring:
-            return ("計測中", percent(job), false)
+            return ("measuring", percent(job), false)
         case .stalled:
-            return ("停止", job.stalledSince.map { ActivityClock.elapsed(since: $0, now: now) }, true)
+            return ("stalled", job.stalledSince.map { ActivityClock.elapsed(since: $0, now: now) }, true)
         case .unknown:
             return ("—", nil, false)
         case .done:
-            return ("完了", nil, false)
+            return ("done", nil, false)
         }
     }
 
