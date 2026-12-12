@@ -6,6 +6,33 @@
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
         <item>
+            <title>3.38.0</title>
+            <pubDate>Sat, 12 Dec 2026 10:34:41 +0900</pubDate>
+            <link>https://github.com/Saqoosha/Canopy</link>
+            <sparkle:version>267</sparkle:version>
+            <sparkle:shortVersionString>3.38.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Features
+- A session can show several long jobs at once. Each job gets its own progress bar under the session's sidebar row, and the right edge shows the earliest finish time and the number of jobs. A stall in any job turns the row red and moves it to Needs you.
+- Jobs without a progress count: register one without a probe and it shows a striped bar with its running time, until it is marked done.
+
+### Changes
+- `canopyctl job watch` takes `--id` to name a job, so a session can watch up to 16. `--probe` is optional, `canopyctl job done` finishes a job without a count, and `canopyctl job clear --id` clears a single job.
+- The progress ring around the session dot is replaced by the bars.
+- The job summary on the sidebar row is in English: `4 jobs`, `stalled 12m`, `measuring`, `done`, `tmrw 2:10`, and `stalled at 680/1077` on the second line.
+- Claude is reminded to register each long job it starts, not only the first one in a session.
+]]></description>
+            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy-3.38.0.dmg" length="16566139" type="application/octet-stream" sparkle:edSignature="hXjVK1nHrUPPzu2g9d48OTOzjSFMJ3HvFhFQeZTl6NJULotxMB1u2tpUFxqafHgxN6iSKH4/CAQumcBq/WGTAg=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-266.delta" sparkle:deltaFrom="266" length="1057918" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="2xiRSoUqTEQeQNrYyp7wZHthprEqPR6pI0MuvwBriQrpdp2ix6twGhiH4e4k8ROG//iqMMrdo1YJrQOY1p8RBA=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-265.delta" sparkle:deltaFrom="265" length="1104950" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="G5JUxbFLx8dqEswWCOHfd1KfWsiVemXiacfq/PCvFzgno/1ZcZPtFrZxJPdelKPIKWl2C24xnybPKY8m4yMxDg=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-264.delta" sparkle:deltaFrom="264" length="1147258" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="udSNFuAb+XbRSMadzMBHerOspkE8u5WYFVDSwwI/lzrC92IRkcE4jmj+V0+bdwHirKmo7fB54hKXYsCVwzJCCg=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-263.delta" sparkle:deltaFrom="263" length="1140154" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="UV7E7ZojnvBhLIidQBk7lNjAI2PeFlW+TwiApBsn0XzbNmTL0Gjbxi7Wu4c1aex4Bhvq8Yl45KAAOpN6b/qRDQ=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-262.delta" sparkle:deltaFrom="262" length="1245082" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="URIU7XGmtFYVOVYKajJj4oZ5MmLgaRGK6kBDslyla/VbACkiR7gl3KMKp9ryqqOX8bvrvXn/Y/WbTTiHzClbCA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>3.37.0</title>
             <pubDate>Fri, 11 Dec 2026 11:01:33 +0900</pubDate>
             <link>https://github.com/Saqoosha/Canopy</link>
@@ -45,23 +72,6 @@
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.2/Canopy265-262.delta" sparkle:deltaFrom="262" length="966798" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="l9n+oNm7BaXOaKIE4PTFkvyFNp/RfxFCJmSuPtr0cdOrPqWWufy1Gx2/BywoWXLTFPWMAv80vBX3/ugVpMnFBg=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.2/Canopy265-261.delta" sparkle:deltaFrom="261" length="966590" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="POiP+K0V31w8wWDmT6KIc9e4KfVHXoIkRiF60zgMxxfaFfx89CA7A6QL2Ob/vvpPTcKBIxxHtb+IasE4bKJRCw=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.2/Canopy265-260.delta" sparkle:deltaFrom="260" length="996478" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="XwD5UPsYs0dgX+nXRrcv02zavPZUPNvJ4uRvtPpHl1pLRvLhEwhs98BraKsNMKV9H0oEbWYeCUFgKvsHu7C1CA=="/>
-            </sparkle:deltas>
-        </item>
-        <item>
-            <title>3.36.1</title>
-            <pubDate>Wed, 09 Dec 2026 00:00:08 +0900</pubDate>
-            <link>https://github.com/Saqoosha/Canopy</link>
-            <sparkle:version>264</sparkle:version>
-            <sparkle:shortVersionString>3.36.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Bug Fixes
-- Creating a worktree in a Git LFS repository no longer fails with "git-lfs: command not found" when git-lfs is installed with Homebrew. Cloning an LFS repository from the Clone sheet is fixed the same way.
-]]></description>
-            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.1/Canopy-3.36.1.dmg" length="15524475" type="application/octet-stream" sparkle:edSignature="MTD3X2rF2gFpgYdUMJpFxrDFLevwJOgQu7MKY9XGCO14mDwnElJN+LSDcZ4r1ji2ALa3wKL13HZCJg44Cud7CQ=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.1/Canopy264-263.delta" sparkle:deltaFrom="263" length="625966" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="o19yQL5h6VjiID4fzPCzZ+kNI7Ajbc8SuwADYlett2h/xPeOO7dGmO2snhiNHJ+FhZ6hVjFXd10SoIIBRGKAAg=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.36.1/Canopy264-262.delta" sparkle:deltaFrom="262" length="883034" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="kWcezOxaY8FTXKbHsSEwuTP4je1jpNkjnCWeweHAldH5T9PdQ7/5AIbNGZXnVTlOeTSFoiZ4gsIImG93S/xeCQ=="/>
             </sparkle:deltas>
         </item>
         <item>
