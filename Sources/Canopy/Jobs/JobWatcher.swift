@@ -4,14 +4,18 @@ import os
 private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "JobWatcher")
 
 /// A job as `canopyctl job watch` registers it. Keyed by the session's `resumeId`,
-/// which survives a daemon restart.
+/// which survives a daemon restart, and `jobId`.
 struct JobSpec: Codable, Equatable {
     static let labelLimit = 60
+    static let idLimit = 40
+    /// Jobs one session may hold; a registration past it is refused.
+    static let perSessionLimit = 16
 
     let resumeId: String
     let label: String
-    /// Prints `N/M`, or with `total`, a count.
-    let probe: String
+    /// Prints `N/M`, or with `total`, a count. Nil registers an uncounted job, which shows
+    /// as running until `job done`.
+    let probe: String?
     /// Run the probe over ssh on this host; nil runs it here.
     let host: String?
     let total: Int?
@@ -20,6 +24,20 @@ struct JobSpec: Codable, Equatable {
     /// Also start a turn in the session when the job finishes or stalls. Nil (a registration from
     /// before the field) reads as false.
     var wake: Bool? = nil
+    /// `--id`; nil (a registration from before the field, or none given) is the session's
+    /// one unnamed job, which a new unnamed registration replaces.
+    var jobId: String? = nil
+
+    var id: String { jobId ?? "" }
+    var key: String { Self.key(resumeId: resumeId, id: id) }
+
+    /// The watcher's key: a session's jobs are told apart by id. `isValidId` keeps a newline out of an id.
+    static func key(resumeId: String, id: String) -> String { resumeId + "\n" + id }
+
+    /// Letters, digits, `.`, `_` and `-`: it is typed on a command line.
+    static func isValidId(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= idLimit && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
+    }
 
     /// A host name or `user@host`: never an ssh option (`-oProxyCommand=…`) or several words.
     static func isValidHost(_ host: String) -> Bool {
@@ -53,8 +71,30 @@ struct JobTrack: Codable, Equatable {
     var woken: [JobState]?
     /// When `wakePending` was set; the session is held for it from here.
     var wakeOwedAt: Date?
+    /// When it was registered. Nil in a track saved before the field.
+    var registeredAt: Date?
+    /// When its id was first registered, carried over a re-registration: the row's order.
+    var firstRegisteredAt: Date?
+    /// When `job done` marked an uncounted job finished.
+    var finishedAt: Date?
 
-    init(spec: JobSpec) { self.spec = spec }
+    /// An uncounted job starts `running`, so its `done` is a change that pushes and wakes.
+    init(spec: JobSpec, at now: Date = Date()) {
+        self.spec = spec
+        registeredAt = now
+        if spec.probe == nil { lastState = .running }
+    }
+
+    /// `job done` on an uncounted job. Returns the state before it; nil when there was nothing
+    /// to finish (a counted job, or one already done).
+    mutating func markDone(at now: Date) -> JobState? {
+        guard spec.probe == nil, finishedAt == nil else { return nil }
+        let previous = lastState
+        finishedAt = now
+        noteWake(from: previous, to: .done, at: now)
+        lastState = .done
+        return previous
+    }
 
     /// Owes the session a turn on the same transitions that push, if the job asked for one.
     /// A stall that ends before its turn went out is dropped; a failing probe (`unknown`) keeps it.
@@ -109,11 +149,25 @@ struct JobTrack: Codable, Equatable {
     }
 
     func snapshot(now: Date) -> JobSnapshot {
-        var snap = JobEstimator.evaluate(label: spec.label, samples: samples, failures: failures,
+        var snap: JobSnapshot
+        if spec.probe == nil {
+            snap = JobSnapshot(label: spec.label, done: 0, total: 0, etaAt: nil,
+                               state: finishedAt == nil ? .running : .done, stalledSince: nil)
+            snap.uncounted = true
+        } else {
+            snap = JobEstimator.evaluate(label: spec.label, samples: samples, failures: failures,
                                          now: now, stallMinutes: spec.stallMinutes, previous: lastState)
-        snap.note = note
-        snap.lastReadingAt = samples.last?.at
+            // Another job's reading re-snapshots this one: only its own reading may call a stall.
+            if snap.state == .stalled, lastState != .stalled, let lastRun, lastRun < now {
+                snap = JobEstimator.evaluate(label: spec.label, samples: samples, failures: failures,
+                                             now: lastRun, stallMinutes: spec.stallMinutes, previous: lastState)
+            }
+            snap.note = note
+            snap.lastReadingAt = samples.last?.at
+        }
         snap.wakeOwedAt = wakeOwedAt
+        snap.id = spec.id
+        snap.startedAt = registeredAt
         return snap
     }
 
@@ -143,7 +197,7 @@ struct JobTrack: Codable, Equatable {
 }
 
 /// Runs each registered job's probe on a timer in canopyd and writes the
-/// result to `OpenSession.job`, which `session_state` and the roster carry.
+/// result to `OpenSession.jobs`, which `session_state` and the roster carry.
 @MainActor
 final class JobWatcher {
     static let shared = JobWatcher()
@@ -159,7 +213,7 @@ final class JobWatcher {
     private var running: Set<String> = []
     private var missingSince: [String: Date] = [:]
     /// Bumped by every registration and never reset, so a probe started for an earlier
-    /// registration of the same spec cannot land in the new one.
+    /// registration of the same key cannot land in the new one.
     private var generations: [String: Int] = [:]
     private var wakeRetrying: Set<String> = []
 
@@ -176,8 +230,8 @@ final class JobWatcher {
         do {
             let saved = try JSONDecoder().decode([JobTrack].self, from: Data(contentsOf: persistURL))
             for track in saved {
-                tracks[track.spec.resumeId] = track
-                schedule(track.spec)
+                tracks[track.spec.key] = track
+                schedule(track.spec.key, interval: track.spec.interval)
             }
             logger.notice("restored \(saved.count) job(s)")
         } catch {
@@ -188,42 +242,108 @@ final class JobWatcher {
         }
     }
 
-    @discardableResult
-    func watch(_ spec: JobSpec) -> JobSnapshot {
-        tracks[spec.resumeId] = JobTrack(spec: spec)
-        generations[spec.resumeId, default: 0] += 1
-        missingSince[spec.resumeId] = nil
+    /// Registers `spec`, replacing a job of the same session and id. Nil when the session
+    /// already holds `JobSpec.perSessionLimit` other jobs.
+    func watch(_ spec: JobSpec) -> JobSnapshot? {
+        let key = spec.key
+        guard let next = Self.registering(spec, into: tracks, at: Date()) else { return nil }
+        for gone in Set(tracks.keys).subtracting(next.keys) { drop(gone) }
+        tracks = next
+        generations[key, default: 0] += 1
+        missingSince[key] = nil
         save()
-        schedule(spec)
-        let snap = tracks[spec.resumeId]!.snapshot(now: Date())
-        session(spec.resumeId)?.job = snap
-        return snap
+        schedule(key, interval: spec.interval)
+        publish(spec.resumeId)
+        return tracks[key]!.snapshot(now: Date())
     }
 
+    /// Clears the job `id`, or with nil every job of the session. Whether any was there.
     @discardableResult
-    func clear(resumeId: String) -> Bool {
-        guard tracks.removeValue(forKey: resumeId) != nil else { return false }
-        timers.removeValue(forKey: resumeId)?.invalidate()
-        missingSince[resumeId] = nil
+    func clear(resumeId: String, id: String? = nil) -> Bool {
+        let keys = Self.keys(of: tracks, resumeId: resumeId, id: id)
+        for key in keys { drop(key) }
+        guard !keys.isEmpty else { return false }
         save()
-        session(resumeId)?.job = nil
+        publish(resumeId)
         return true
     }
 
-    func snapshot(resumeId: String) -> JobSnapshot? {
-        tracks[resumeId]?.snapshot(now: Date())
+    /// `job done` for an uncounted job: pushes and wakes as a counted job reaching its total does.
+    /// Nil when the session has no job `id`; the snapshot unchanged when it is counted or done.
+    func markDone(resumeId: String, id: String) -> JobSnapshot? {
+        let key = JobSpec.key(resumeId: resumeId, id: id)
+        guard var track = tracks[key] else { return nil }
+        let previous = track.markDone(at: Date())
+        tracks[key] = track
+        let snap = track.snapshot(now: Date())
+        guard previous != nil else { return snap }
+        save()
+        publish(resumeId)
+        notify(key, from: previous, to: snap)
+        deliverWake(key)
+        return snap
+    }
+
+    /// A session's jobs, in the order they were registered.
+    func snapshots(resumeId: String) -> [JobSnapshot] {
+        let now = Date()
+        return Self.ordered(tracks, resumeId: resumeId).map { $0.snapshot(now: now) }
+    }
+
+    // MARK: Pure rules over the tracks
+
+    /// The tracks after registering `spec`, or nil when the session is full. A job of the same id is
+    /// replaced and keeps its place in the row. The session's finished jobs that owe no turn are
+    /// dropped first, seen or not: their push has gone, and a new job should not bring their bars back.
+    nonisolated static func registering(_ spec: JobSpec, into tracks: [String: JobTrack], at now: Date) -> [String: JobTrack]? {
+        var next = tracks.filter { key, track in
+            key == spec.key || track.spec.resumeId != spec.resumeId || track.lastState != .done || track.wakePending != nil
+        }
+        if next[spec.key] == nil, next.values.filter({ $0.spec.resumeId == spec.resumeId }).count >= JobSpec.perSessionLimit {
+            return nil
+        }
+        var track = JobTrack(spec: spec, at: now)
+        track.firstRegisteredAt = next[spec.key].map { $0.firstRegisteredAt ?? $0.registeredAt } ?? now
+        next[spec.key] = track
+        return next
+    }
+
+    /// The keys `clear` removes: the job `id`, or with nil every job of the session.
+    nonisolated static func keys(of tracks: [String: JobTrack], resumeId: String, id: String?) -> [String] {
+        tracks.filter { $0.value.spec.resumeId == resumeId && (id == nil || $0.value.spec.id == id) }.map(\.key)
+    }
+
+    /// A session's tracks in the order they were first registered.
+    nonisolated static func ordered(_ tracks: [String: JobTrack], resumeId: String) -> [JobTrack] {
+        tracks.values.filter { $0.spec.resumeId == resumeId }
+            .sorted { ($0.firstRegisteredAt ?? $0.registeredAt ?? .distantPast, $0.spec.id)
+                < ($1.firstRegisteredAt ?? $1.registeredAt ?? .distantPast, $1.spec.id) }
+    }
+
+    /// Writes the session's jobs to its row, when it is open and they changed.
+    private func publish(_ resumeId: String) {
+        guard let session = session(resumeId) else { return }
+        let jobs = snapshots(resumeId: resumeId)
+        if session.jobs != jobs { session.jobs = jobs }
+    }
+
+    private func drop(_ key: String) {
+        tracks.removeValue(forKey: key)
+        timers.removeValue(forKey: key)?.invalidate()
+        missingSince[key] = nil
     }
 
     // MARK: Probe command
 
     static func command(for spec: JobSpec) -> [String] {
         // pipefail: `ls missing | wc -l` prints 0 and would otherwise read as a count.
-        guard let host = spec.host else { return ["/bin/sh", "-c", "set -o pipefail; " + spec.probe] }
+        let probe = spec.probe ?? ""
+        guard let host = spec.host else { return ["/bin/sh", "-c", "set -o pipefail; " + probe] }
         let cm = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/cm").path
         return ["/usr/bin/ssh",
                 "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "ControlMaster=auto", "-o", "ControlPath=\(cm)/%r@%h:%p", "-o", "ControlPersist=10m",
-                "--", host, spec.probe]
+                "--", host, probe]
     }
 
     /// The agent socket the sessions' ssh uses: Claude Code reads it from settings.json's
@@ -236,32 +356,38 @@ final class JobWatcher {
 
     // MARK: Running
 
-    private func schedule(_ spec: JobSpec) {
-        timers.removeValue(forKey: spec.resumeId)?.invalidate()
-        let id = spec.resumeId
-        timers[id] = Timer.scheduledTimer(withTimeInterval: max(spec.interval, 30), repeats: true) { _ in
-            MainActor.assumeIsolated { JobWatcher.shared.tick(id) }
+    /// An uncounted job runs no probe; its timer only drops it once its session is gone and sends
+    /// an owed turn.
+    private func schedule(_ key: String, interval: TimeInterval) {
+        timers.removeValue(forKey: key)?.invalidate()
+        timers[key] = Timer.scheduledTimer(withTimeInterval: max(interval, 30), repeats: true) { _ in
+            MainActor.assumeIsolated { JobWatcher.shared.tick(key) }
         }
-        tick(id)
+        tick(key)
     }
 
-    private func tick(_ id: String) {
-        guard let track = tracks[id], !running.contains(id) else { return }
+    private func tick(_ key: String) {
+        guard let track = tracks[key], !running.contains(key) else { return }
+        let resumeId = track.spec.resumeId
         // A closed session's job goes first, finished or backing off included.
-        if session(id) == nil {
-            let since = missingSince[id] ?? Date()
-            missingSince[id] = since
-            if Date().timeIntervalSince(since) > Self.orphanSeconds { clear(resumeId: id) }
+        guard let session = session(resumeId) else {
+            let since = missingSince[key] ?? Date()
+            missingSince[key] = since
+            if Date().timeIntervalSince(since) > Self.orphanSeconds {
+                logger.notice("job dropped: session \(resumeId.prefix(8), privacy: .public) gone, id '\(track.spec.id, privacy: .public)', state \(track.lastState?.rawValue ?? "-", privacy: .public), owed \(track.wakePending?.rawValue ?? "-", privacy: .public)")
+                drop(key)
+                save()
+            }
             return
         }
-        missingSince[id] = nil
-        // A session reopened after a daemon restart has no job until its next reading; the
-        // reaper's hold needs it now.
-        if let session = session(id), session.job == nil { session.job = track.snapshot(now: Date()) }
-        if track.wakeBeforeReading(now: Date()) { deliverWake(id) }
+        missingSince[key] = nil
+        // A session reopened after a daemon restart has no jobs until its next reading; the
+        // reaper's hold needs them now.
+        if session.jobs.isEmpty { publish(resumeId) }
+        if track.wakeBeforeReading(now: Date()) { deliverWake(key) }
         // A finished count will not move again: keep the job for the row, stop asking.
-        guard track.lastState != .done, track.shouldRun(now: Date()) else { return }
-        running.insert(id)
+        guard track.spec.probe != nil, track.lastState != .done, track.shouldRun(now: Date()) else { return }
+        running.insert(key)
         let argv = Self.command(for: track.spec)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
@@ -273,30 +399,33 @@ final class JobWatcher {
                 at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/cm"),
                 withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        let generation = generations[id, default: 0]
+        let generation = generations[key, default: 0]
         Self.run(argv, env: env, timeout: Self.probeTimeout) { output, status in
-            MainActor.assumeIsolated { JobWatcher.shared.finish(id, generation: generation, output: output, status: status) }
+            MainActor.assumeIsolated { JobWatcher.shared.finish(key, generation: generation, output: output, status: status) }
         }
     }
 
-    private func finish(_ id: String, generation: Int, output: String?, status: Int32) {
-        running.remove(id)
-        guard var track = tracks[id] else { return }
+    private func finish(_ key: String, generation: Int, output: String?, status: Int32) {
+        running.remove(key)
+        guard var track = tracks[key] else { return }
         // Re-registered while this probe ran: the reading is the old job's; read the new one now.
-        guard generations[id, default: 0] == generation else { tick(id); return }
+        guard generations[key, default: 0] == generation else { tick(key); return }
         let previous = track.read(output: output, exitStatus: status, at: Date())
-        let snap = track.snapshot(now: Date())
-        tracks[id] = track
+        tracks[key] = track
         save()
-        guard let session = session(id) else { return }
-        if session.job != snap { session.job = snap }
-        if Self.shouldPush(from: previous, to: snap.state), let text = Self.pushText(snap) {
-            RosterNotifier.post(kind: snap.state == .done ? .jobDone : .jobStalled,
-                                sessionId: session.id.uuidString, resumeId: session.resumeId,
-                                title: text.title, body: text.body, answerable: false,
-                                sessionTitle: session.title)
-        }
-        deliverWake(id)
+        publish(track.spec.resumeId)
+        notify(key, from: previous, to: track.snapshot(now: Date()))
+        deliverWake(key)
+    }
+
+    /// One push to the phone when a job moves into `done` or `stalled`.
+    private func notify(_ key: String, from previous: JobState?, to snap: JobSnapshot) {
+        guard let track = tracks[key], let session = session(track.spec.resumeId),
+              Self.shouldPush(from: previous, to: snap.state), let text = Self.pushText(snap) else { return }
+        RosterNotifier.post(kind: snap.state == .done ? .jobDone : .jobStalled,
+                            sessionId: session.id.uuidString, resumeId: session.resumeId,
+                            title: text.title, body: text.body, answerable: false,
+                            sessionTitle: session.title)
     }
 
     /// Between tries to send a done job's turn while its session is busy or asking.
@@ -304,34 +433,34 @@ final class JobWatcher {
 
     /// Sends the turn a job owes its session, or leaves it for later. Not through the phone-reply
     /// queue: that queue is dropped when the session restarts.
-    private func deliverWake(_ id: String) {
-        guard let track = tracks[id], let state = track.wakePending, let session = session(id) else { return }
-        if state == .done { retryWake(id) }
+    private func deliverWake(_ key: String) {
+        guard let track = tracks[key], let state = track.wakePending, let session = session(track.spec.resumeId) else { return }
+        if state == .done { retryWake(key) }
         guard let shim = session.shim else { return }
         shim.launchHeadlessChannel()
-        let generation = generations[id, default: 0]
+        let generation = generations[key, default: 0]
         guard shim.submitIfIdle(text: Self.wakeText(track.snapshot(now: Date()), reached: state), onStarted: {
-            JobWatcher.shared.wakeStarted(id, state: state, generation: generation)
+            JobWatcher.shared.wakeStarted(key, state: state, generation: generation)
         }) else { return }
-        logger.notice("job wake: \(state.rawValue, privacy: .public) sent to \(id.prefix(8), privacy: .public)")
+        logger.notice("job wake: \(state.rawValue, privacy: .public) sent to \(track.spec.resumeId.prefix(8), privacy: .public)")
     }
 
-    private func wakeStarted(_ id: String, state: JobState, generation: Int) {
+    private func wakeStarted(_ key: String, state: JobState, generation: Int) {
         // Re-registered while the turn was starting: that job owes its own.
-        guard generations[id, default: 0] == generation, var track = tracks[id] else { return }
+        guard generations[key, default: 0] == generation, var track = tracks[key] else { return }
         track.wakeDelivered(state)
-        tracks[id] = track
+        tracks[key] = track
         save()
-        session(id)?.job = track.snapshot(now: Date())
-        logger.notice("job wake: \(state.rawValue, privacy: .public) started in \(id.prefix(8), privacy: .public)")
+        publish(track.spec.resumeId)
+        logger.notice("job wake: \(state.rawValue, privacy: .public) started in \(track.spec.resumeId.prefix(8), privacy: .public)")
     }
 
-    private func retryWake(_ id: String) {
-        guard wakeRetrying.insert(id).inserted else { return }
+    private func retryWake(_ key: String) {
+        guard wakeRetrying.insert(key).inserted else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeRetrySeconds) {
             MainActor.assumeIsolated {
-                JobWatcher.shared.wakeRetrying.remove(id)
-                JobWatcher.shared.deliverWake(id)
+                JobWatcher.shared.wakeRetrying.remove(key)
+                JobWatcher.shared.deliverWake(key)
             }
         }
     }
@@ -340,10 +469,12 @@ final class JobWatcher {
     nonisolated static let wakePrefix = "[Canopy job-watch]"
 
     /// The turn's text. It arrives as a user message, so it says that nobody typed it.
-    static func wakeText(_ job: JobSnapshot, reached state: JobState) -> String {
+    nonisolated static func wakeText(_ job: JobSnapshot, reached state: JobState) -> String {
         // One line and no quotes: the label is the session's own text, inside a user message.
         let label = job.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacingOccurrences(of: "\"", with: "'")
-        let what = state == .stalled
+        let what = state == .done && job.uncounted
+            ? "was marked done (`canopyctl job done`). Continue the work that was waiting on it: check the real result first."
+            : state == .stalled
             ? "has stopped moving at \(job.done)/\(job.total). Find out whether it is still running. Canopy will not "
                 + "report another stall unless you register the job again."
             : "reached \(job.done)/\(job.total). Continue the work that was waiting on it: check the real result first, "
@@ -356,13 +487,25 @@ final class JobWatcher {
     /// taken as dead.
     nonisolated static let stalledHoldSeconds: TimeInterval = 6 * 3600
 
-    /// Whether a session's job keeps the daemon from reaping it: one that is measuring or
+    /// An uncounted job has no count to stall on: it holds its session this long from registration.
+    nonisolated static let uncountedHoldSeconds: TimeInterval = 24 * 3600
+
+    /// Whether a session's jobs keep the daemon from reaping it: any one that does.
+    nonisolated static func holdsSession(_ jobs: [JobSnapshot], now: Date = Date()) -> Bool {
+        jobs.contains { holdsSession($0, now: now) }
+    }
+
+    /// Whether a job keeps the daemon from reaping its session: one that is measuring or
     /// running, stalled for under `stalledHoldSeconds`, or `unknown` with a good reading in that
     /// time (a short outage, such as an unseen 1Password prompt, must not drop the job). An owed
-    /// turn holds in any state, for that time from `wakeOwedAt`; `done` holds only by one.
+    /// turn holds in any state, for that time from `wakeOwedAt`; `done` holds only by one. An
+    /// uncounted job holds while running, for `uncountedHoldSeconds`.
     nonisolated static func holdsSession(_ job: JobSnapshot?, now: Date = Date()) -> Bool {
         guard let job else { return false }
         if let owed = job.wakeOwedAt, now.timeIntervalSince(owed) < stalledHoldSeconds { return true }
+        if job.uncounted {
+            return job.state == .running && (job.startedAt.map { now.timeIntervalSince($0) < uncountedHoldSeconds } ?? true)
+        }
         switch job.state {
         case .measuring, .running: return true
         case .stalled: return job.stalledSince.map { now.timeIntervalSince($0) < stalledHoldSeconds } ?? true

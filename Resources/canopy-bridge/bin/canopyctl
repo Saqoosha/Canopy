@@ -99,16 +99,21 @@ def main(argv):
 
     job_p = sub.add_parser(
         "job",
-        help="job_watch / job_list / job_clear: show a long job's finish time in Canopy",
+        help="job_watch / job_list / job_clear / job_done: show long jobs' progress in Canopy",
     )
     job_sub = job_p.add_subparsers(dest="job_cmd", required=True)
     watch_p = job_sub.add_parser(
-        "watch", help="register this session's job; Canopy runs --probe every --interval seconds"
+        "watch", help="register a job of this session; Canopy runs --probe every --interval seconds"
     )
     watch_p.add_argument("--session-id", required=True)
     watch_p.add_argument("--label", required=True, help="short name shown on hover")
     watch_p.add_argument(
-        "--probe", required=True, help="shell command that prints N/M (or a count, with --total)"
+        "--probe",
+        help="shell command that prints N/M (or a count, with --total); "
+        "without it the job is uncounted and runs until `job done`",
+    )
+    watch_p.add_argument(
+        "--id", help="names the job, so a session can have several; the same id replaces it"
     )
     watch_p.add_argument("--host", help="run the probe over ssh on this host")
     watch_p.add_argument("--total", type=int, help="the probe prints only a count; this is N")
@@ -121,9 +126,15 @@ def main(argv):
         "--wake", action="store_true",
         help="also start a turn in the session when the job finishes or stalls",
     )
-    for name in ("list", "clear"):
+    for name in ("list", "clear", "done"):
         jp = job_sub.add_parser(name, help=f"job_{name}")
         jp.add_argument("--session-id", required=True)
+        if name == "clear":
+            jp.add_argument(
+                "--id", help='the job to clear ("" for the one without an id); without it, every job'
+            )
+        if name == "done":
+            jp.add_argument("--id", help="the uncounted job that finished; without it, the one with no id")
 
     move_p = sub.add_parser(
         "move", help="move_session: move a session to another folder once nothing runs in it"
@@ -404,9 +415,15 @@ def build(args):
         return "show_session", params
     if args.cmd == "job":
         params = {"sessionId": args.session_id}
+        # An empty --id is sent: it names the job without an id. Dropping it would widen a clear
+        # to every job.
+        if getattr(args, "id", None) is not None:
+            params["id"] = args.id
         if args.job_cmd != "watch":
             return f"job_{args.job_cmd}", params
-        params.update(label=args.label, probe=args.probe)
+        params["label"] = args.label
+        if args.probe is not None:
+            params["probe"] = args.probe
         if args.host:
             params["host"] = args.host
         if args.total is not None:

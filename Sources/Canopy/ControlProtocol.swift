@@ -352,8 +352,9 @@ enum ControlProtocol {
         let backgroundTasks: Int
         /// Unix seconds the daemon's `ActivityClock` stamped; absent before it has one.
         let stateSince: Double?
-        /// `OpenSession.job`, the registered job's progress; absent on the wire while nil.
-        let job: JobSnapshot?
+        /// `OpenSession.jobs`, the registered jobs' progress; absent on the wire while empty.
+        /// `job`, the headline, goes along for a reader older than the list.
+        let jobs: [JobSnapshot]
 
         var wire: [String: Any] {
             var dict: [String: Any] = [
@@ -367,14 +368,15 @@ enum ControlProtocol {
             if let attentionLine { dict["attentionLine"] = attentionLine }
             if backgroundTasks > 0 { dict["backgroundTasks"] = backgroundTasks }
             if let stateSince { dict["stateSince"] = stateSince }
-            if let job { dict["job"] = job.wire }
+            if !jobs.isEmpty { dict["jobs"] = jobs.map(\.wire) }
+            if let job = JobDisplay.headline(jobs) { dict["job"] = job.wire }
             return dict
         }
 
         init(key: String?, resumeId: String, title: String, project: String, cwd: String, state: String,
              running: Bool, clients: Int, lastActiveAt: Double, model: String, messageCount: Int,
              permissionMode: String, accountId: String?, moveCount: Int = 0, attentionLine: String? = nil,
-             backgroundTasks: Int = 0, stateSince: Double? = nil, job: JobSnapshot? = nil) {
+             backgroundTasks: Int = 0, stateSince: Double? = nil, jobs: [JobSnapshot] = []) {
             self.key = key
             self.resumeId = resumeId
             self.title = title
@@ -392,7 +394,7 @@ enum ControlProtocol {
             self.attentionLine = attentionLine
             self.backgroundTasks = backgroundTasks
             self.stateSince = stateSince
-            self.job = job
+            self.jobs = jobs
         }
 
         init?(wire: [String: Any]) {
@@ -408,7 +410,7 @@ enum ControlProtocol {
                       attentionLine: wire["attentionLine"] as? String,
                       backgroundTasks: wire["backgroundTasks"] as? Int ?? 0,
                       stateSince: (wire["stateSince"] as? NSNumber)?.doubleValue,
-                      job: (wire["job"] as? [String: Any]).flatMap(JobSnapshot.init(wire:)))
+                      jobs: JobSnapshot.list(wire: wire))
         }
     }
 

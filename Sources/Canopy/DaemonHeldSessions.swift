@@ -43,7 +43,7 @@ struct DaemonHeldSessions: Codable, Equatable {
     static func capture(_ sessions: [OpenSession], now: Date = Date(),
                         hasTranscript: (OpenSession, URL) -> Bool) -> DaemonHeldSessions {
         DaemonHeldSessions(entries: sessions.compactMap { session in
-            guard session.heldOpenByPhone || session.openedByControl || JobWatcher.holdsSession(session.job),
+            guard session.heldOpenByPhone || session.openedByControl || JobWatcher.holdsSession(session.jobs),
                   case .local(let dir) = session.origin,
                   hasTranscript(session, dir) else { return nil }
             return Entry(key: session.id.uuidString, resumeId: session.resumeId, directory: dir.path,

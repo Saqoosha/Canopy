@@ -972,6 +972,34 @@ private struct SidebarRowView: View {
     let onClose: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            rowContent
+            if let jobs = shownJobs {
+                // Under the title column, out to the row's right edge.
+                JobBars(jobs: jobs)
+                    .padding(.leading, 18 + 8)
+                    .help(JobDisplay.help(jobs, now: Date()))
+            }
+        }
+        // Padding INSIDE the chip, stated as the ORIGINAL distance from the
+        // List cell minus whatever `RowChip` now takes outside this view. So
+        // the text and icons land where they always did, whatever the insets
+        // are set to — including the negative horizontal one, where this
+        // padding grows to keep the content still while the chip widens.
+        .padding(.leading, 10 - RowChip.horizontalInset)
+        .padding(.trailing, 6 - RowChip.horizontalInset)
+        .padding(.vertical, 4 - RowChip.verticalInset)
+        .frame(minHeight: 36 - 2 * RowChip.verticalInset)
+        .contentShape(Rectangle())
+    }
+
+    /// The session's jobs while the row shows them (`JobDisplay.showsJobs`).
+    private var shownJobs: [JobSnapshot]? {
+        guard case .open(let s) = row, JobDisplay.showsJobs(s.jobs, isUnread: isUnread) else { return nil }
+        return s.jobs
+    }
+
+    private var rowContent: some View {
         HStack(spacing: 8) {
             iconView
                 .frame(width: 18)
@@ -1045,16 +1073,6 @@ private struct SidebarRowView: View {
                 .help(closeHelp)
             }
         }
-        // Padding INSIDE the chip, stated as the ORIGINAL distance from the
-        // List cell minus whatever `RowChip` now takes outside this view. So
-        // the text and icons land where they always did, whatever the insets
-        // are set to — including the negative horizontal one, where this
-        // padding grows to keep the content still while the chip widens.
-        .padding(.leading, 10 - RowChip.horizontalInset)
-        .padding(.trailing, 6 - RowChip.horizontalInset)
-        .padding(.vertical, 4 - RowChip.verticalInset)
-        .frame(minHeight: 36 - 2 * RowChip.verticalInset)
-        .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -1064,7 +1082,7 @@ private struct SidebarRowView: View {
                 .controlSize(.small)
                 .scaleEffect(0.7)
         } else if case .open(let session) = row {
-            JobRingDot(activity: SessionActivity.of(session, isUnread: isUnread), job: session.job)
+            ActivityDot(activity: JobDisplay.ringActivity(SessionActivity.of(session, isUnread: isUnread), jobs: session.jobs))
         } else if case .remoteLive(let remote) = row {
             ActivityDot(activity: remote.activity)
         } else {
@@ -1134,7 +1152,7 @@ private struct SidebarRowView: View {
 
     private var attentionLine: String? {
         guard case .open(let session) = row else { return nil }
-        return JobDisplay.secondLine(SessionActivity.of(session, isUnread: isUnread), job: session.job,
+        return JobDisplay.secondLine(SessionActivity.of(session, isUnread: isUnread), jobs: session.jobs,
                                      attentionLine: session.attentionLine)
     }
 
@@ -1155,9 +1173,9 @@ private struct SidebarRowView: View {
                 .padding(.vertical, 1)
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4)))
         }
-        if case .open(let s) = row, let job = s.job, JobDisplay.drawsRing(job) {
+        if let jobs = shownJobs {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                let t = JobDisplay.trailing(job, now: context.date)
+                let t = JobDisplay.trailing(jobs, now: context.date) ?? (top: "", bottom: nil, isAlert: false)
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(t.top)
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -1168,7 +1186,7 @@ private struct SidebarRowView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .help(JobDisplay.help(job, now: context.date))
+                .help(JobDisplay.help(jobs, now: context.date))
             }
             .fixedSize()
         } else if let activitySince {
@@ -1192,27 +1210,58 @@ private struct SidebarRowView: View {
     }
 }
 
-/// The activity dot inside a progress ring while the session has an unfinished job.
-/// Both take the row's color from `JobDisplay.ringActivity`, so the ring never
-/// introduces a color of its own.
-private struct JobRingDot: View {
-    let activity: SessionActivity
-    let job: JobSnapshot?
+/// One bar per job, sharing the row's width.
+private struct JobBars: View {
+    let jobs: [JobSnapshot]
+
+    static let fill = Color(red: 0x3A / 255, green: 0x7B / 255, blue: 0xD5 / 255)
+    static let doneFill = Color(red: 0x8F / 255, green: 0xBF / 255, blue: 0x9A / 255)
+    static let track = Color.primary.opacity(0.12)
 
     var body: some View {
-        if let job, JobDisplay.drawsRing(job) {
-            let shown = JobDisplay.ringActivity(activity, job: job)
-            ZStack {
-                Circle().stroke(shown.dotColor.opacity(0.18), lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: JobDisplay.fraction(job))
-                    .stroke(shown.dotColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                ActivityDot(activity: shown)
+        HStack(spacing: 8) {
+            ForEach(Array(jobs.enumerated()), id: \.offset) { _, job in
+                JobBar(bar: JobDisplay.bar(job))
             }
-            .frame(width: 16, height: 16)
-        } else {
-            ActivityDot(activity: activity)
+        }
+        .frame(height: 4)
+    }
+}
+
+private struct JobBar: View {
+    let bar: JobDisplay.Bar
+
+    var body: some View {
+        GeometryReader { geo in
+            switch bar {
+            case .progress(let f):
+                filled(f, color: JobBars.fill, track: JobBars.track, width: geo.size.width)
+            case .stalled(let f):
+                let red = SessionActivity.error.dotColor
+                filled(f, color: red, track: red.opacity(0.22), width: geo.size.width)
+            case .done:
+                Capsule().fill(JobBars.doneFill)
+            case .empty:
+                Capsule().fill(JobBars.track)
+            case .striped:
+                Canvas { context, size in
+                    var x: CGFloat = 0
+                    while x < size.width {
+                        context.fill(Path(CGRect(x: x, y: 0, width: 3, height: size.height)),
+                                     with: .color(.secondary))
+                        x += 6
+                    }
+                }
+                .background(JobBars.track)
+                .clipShape(Capsule())
+            }
+        }
+    }
+
+    private func filled(_ fraction: Double, color: Color, track: Color, width: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(track)
+            Capsule().fill(color).frame(width: width * max(0, min(1, fraction)))
         }
     }
 }

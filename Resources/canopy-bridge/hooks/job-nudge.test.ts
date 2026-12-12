@@ -49,11 +49,19 @@ test('at most one note in 30 minutes', async ($, on) => {
   expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup c &' }))).toBe(true)
 })
 
-test('no note once the session has registered a job', async ($, on) => {
+test('a later job gets its note though the session has registered one', async ($, on) => {
   const clock = engine(on)
-  await $.tool.call({ tool: 'Bash', command: 'canopyctl job watch --session-id "$CLAUDE_SESSION_ID" --label x --probe "echo 1/2"' })
+  await $.tool.call({ tool: 'Bash', command: 'canopyctl job watch --session-id "$CLAUDE_SESSION_ID" --id a --label x --probe "echo 1/2"' })
   clock.now += 60 * 60_000
-  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup python train.py &' }))).toBe(false)
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup python train.py &' }))).toBe(true)
+})
+
+test('a registration lets the next launch get its note inside the 30 minutes', async ($, on) => {
+  const clock = engine(on)
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup python a.py &' }))).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'canopyctl job watch --session-id x --id a --label a --probe "echo 1/2"' })
+  clock.now += 5 * 60_000
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: "ssh vast 'cd w && ./train.sh' &" }))).toBe(true)
 })
 
 test('a refused call gets no note', async ($, on) => {
@@ -63,16 +71,8 @@ test('a refused call gets no note', async ($, on) => {
   expect(nudged(r)).toBe(false)
 })
 
-test('clearing the job brings the note back for the next one', async ($, on) => {
-  const clock = engine(on)
-  await $.tool.call({ tool: 'Bash', command: 'canopyctl job watch --session-id x --label a --probe "echo 1/2"' })
-  await $.tool.call({ tool: 'Bash', command: 'canopyctl job clear --session-id x' })
-  clock.now += 60_000
-  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup python train.py &' }))).toBe(true)
-})
-
-test('a clear then a watch in one command leaves the job registered', async ($, on) => {
+test('a launch that registers its own job gets no note', async ($, on) => {
   engine(on)
-  await $.tool.call({ tool: 'Bash', command: 'canopyctl job clear --session-id x; canopyctl job watch --session-id x --label b --probe "du -h d | tail -1"' })
-  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup python train.py &' }))).toBe(false)
+  const r = await $.tool.call({ tool: 'Bash', command: 'nohup python t.py & canopyctl job watch --session-id x --id t --label t' })
+  expect(nudged(r)).toBe(false)
 })

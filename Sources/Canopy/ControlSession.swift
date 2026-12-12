@@ -73,6 +73,7 @@ final class ControlSession {
         case "job_watch": jobWatch(request)
         case "job_list": jobList(request)
         case "job_clear": jobClear(request)
+        case "job_done": jobDone(request)
         case "roster_secret_changed":
             // The GUI wrote a new relay secret to the Keychain; reconnect with it. Only this
             // Mac's GUI writes that Keychain item, so a TCP client has no business asking.
@@ -757,17 +758,22 @@ final class ControlSession {
     }
 
     /// Runs a shell command on a timer, so only this Mac's own clients may register one.
+    /// Without `probe` the job is uncounted: it shows as running until `job_done`.
     private func jobWatch(_ request: ControlProtocol.Request) {
         guard isLocal else { return fail(request, "local clients only") }
         let p = request.params
         guard let label = (p["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else {
             return fail(request, "label is required")
         }
-        guard let probe = p["probe"] as? String, !probe.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return fail(request, "probe is required")
-        }
+        if p["probe"] != nil, !(p["probe"] is String) { return fail(request, "probe must be a string") }
+        let probe = (p["probe"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        if p["probe"] != nil, probe == nil { return fail(request, "probe is empty") }
+        guard let jobId = jobIdParam(request) else { return }
         let host = (p["host"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let host, !JobSpec.isValidHost(host) { return fail(request, "host is not a host name") }
+        if probe == nil, host != nil || p["total"] != nil || p["stallMinutes"] != nil {
+            return fail(request, "host, total and stallMinutes need a probe")
+        }
         if p["total"] != nil, (p["total"] as? NSNumber).map({ (1...JobEstimator.maxCount).contains($0.intValue) }) != true {
             return fail(request, "total must be positive")
         }
@@ -780,20 +786,54 @@ final class ControlSession {
         guard let session = requestedSession(request) else { return }
         let spec = JobSpec(resumeId: session.resumeId, label: String(label.prefix(JobSpec.labelLimit)), probe: probe,
                            host: host, total: (p["total"] as? NSNumber)?.intValue,
-                           interval: interval, stallMinutes: stallMinutes, wake: wake)
+                           interval: interval, stallMinutes: stallMinutes, wake: wake,
+                           jobId: jobId.isEmpty ? nil : jobId)
+        guard let snap = JobWatcher.shared.watch(spec) else {
+            return fail(request, "this session already has \(JobSpec.perSessionLimit) jobs; clear one first")
+        }
         // `wake` is echoed so a client can tell a daemon that does not know the parameter.
-        reply(request, ["job": JobWatcher.shared.watch(spec).wire, "wake": wake])
+        reply(request, ["job": snap.wire, "wake": wake])
+    }
+
+    /// `id` from the params: "" (the job without an id) when absent or "", nil after refusing the request.
+    private func jobIdParam(_ request: ControlProtocol.Request) -> String? {
+        guard let raw = request.params["id"] else { return "" }
+        if raw as? String == "" { return "" }
+        guard let id = raw as? String, JobSpec.isValidId(id) else {
+            fail(request, "id must be 1-\(JobSpec.idLimit) letters, digits, '.', '_' or '-'")
+            return nil
+        }
+        return id
     }
 
     private func jobList(_ request: ControlProtocol.Request) {
         guard let session = requestedSession(request) else { return }
-        reply(request, ["job": JobWatcher.shared.snapshot(resumeId: session.resumeId)?.wire ?? NSNull()])
+        let jobs = JobWatcher.shared.snapshots(resumeId: session.resumeId)
+        reply(request, ["jobs": jobs.map(\.wire), "job": JobDisplay.headline(jobs)?.wire ?? NSNull()])
     }
 
+    /// Without `id`, clears every job of the session; `id: ""` clears only the job without an id.
     private func jobClear(_ request: ControlProtocol.Request) {
         guard isLocal else { return fail(request, "local clients only") }
+        let id: String?
+        if request.params["id"] == nil { id = nil } else {
+            guard let given = jobIdParam(request) else { return }
+            id = given
+        }
         guard let session = requestedSession(request) else { return }
-        reply(request, ["cleared": JobWatcher.shared.clear(resumeId: session.resumeId)])
+        reply(request, ["cleared": JobWatcher.shared.clear(resumeId: session.resumeId, id: id)])
+    }
+
+    /// Marks an uncounted job finished.
+    private func jobDone(_ request: ControlProtocol.Request) {
+        guard isLocal else { return fail(request, "local clients only") }
+        guard let id = jobIdParam(request) else { return }
+        guard let session = requestedSession(request) else { return }
+        guard let snap = JobWatcher.shared.markDone(resumeId: session.resumeId, id: id) else {
+            return fail(request, id.isEmpty ? "this session has no job without an id" : "this session has no job '\(id)'")
+        }
+        guard snap.uncounted else { return fail(request, "a job with a probe finishes when its count does") }
+        reply(request, ["job": snap.wire])
     }
 
     /// The open session a request names, or nil after answering the request with the reason.
@@ -902,7 +942,7 @@ final class ControlSession {
                 moveCount: session.moveCount, attentionLine: session.attentionLine,
                 backgroundTasks: session.backgroundTaskCount,
                 stateSince: store.activityStamps[session.id]?.since.timeIntervalSince1970,
-                job: session.job)
+                jobs: session.jobs)
         }
     }
 

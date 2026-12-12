@@ -35,6 +35,12 @@ struct JobSnapshot: Hashable {
     var lastReadingAt: Date? = nil
     /// Since when the job owes its session a turn (`JobTrack.wakePending`). Not on either wire.
     var wakeOwedAt: Date? = nil
+    /// `--id` at registration; "" for a job registered without one. Unique within a session.
+    var id: String = ""
+    /// Registered without a probe: no count, only `running` until `job done`, then `done`.
+    var uncounted: Bool = false
+    /// When the job was registered. Orders a session's jobs, and is an uncounted job's clock.
+    var startedAt: Date? = nil
 }
 
 /// Turns probe output into a count, and a run of counts into a finish time.

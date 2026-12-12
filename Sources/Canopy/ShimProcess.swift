@@ -142,7 +142,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                                        watched: boundSession.map {
                                            ControlEventLog.shared.watch.isWatched($0.id.uuidString, now: Date())
                                        } ?? false,
-                                       activeJob: JobWatcher.holdsSession(boundSession?.job)))
+                                       activeJob: JobWatcher.holdsSession(boundSession?.jobs ?? [])))
     }
 
     /// A remote client holds an upgrade only when it will not re-attach by itself;

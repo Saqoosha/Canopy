@@ -35,21 +35,26 @@ struct RosterSnapshot: Codable, Equatable {
         let live: Bool
         /// `OpenSession.attentionLine`; absent while nil.
         let attentionLine: String?
-        /// `OpenSession.job`; absent while nil.
+        /// The headline of `jobs` (`JobDisplay.headline`), for a reader that shows one; absent while nil.
         let job: JobSnapshot?
+        /// `OpenSession.jobs`; absent while empty.
+        let jobs: [JobSnapshot]?
+
+        /// The pane's jobs, from `jobs` or, from a Canopy older than it, `job`.
+        var allJobs: [JobSnapshot] { jobs ?? job.map { [$0] } ?? [] }
         /// The CLI's peer name (`PeerNameStore`), so another Mac's mirror pane
         /// can show it; absent while the session has none.
         let peerName: String?
 
         private enum CodingKeys: String, CodingKey {
             case sessionId, resumeId, paneIndex, title, project, state, stateSince
-            case contextPct, model, messageCount, live, attentionLine, job, peerName
+            case contextPct, model, messageCount, live, attentionLine, job, jobs, peerName
         }
 
         init(sessionId: String, resumeId: String?, paneIndex: Int, title: String,
              project: String, state: String, stateSince: Int, contextPct: Int,
              model: String, messageCount: Int, live: Bool,
-             attentionLine: String? = nil, job: JobSnapshot? = nil, peerName: String? = nil) {
+             attentionLine: String? = nil, jobs: [JobSnapshot] = [], peerName: String? = nil) {
             self.sessionId = sessionId
             self.resumeId = resumeId
             self.paneIndex = paneIndex
@@ -62,7 +67,8 @@ struct RosterSnapshot: Codable, Equatable {
             self.messageCount = messageCount
             self.live = live
             self.attentionLine = attentionLine
-            self.job = job
+            self.job = JobDisplay.headline(jobs)
+            self.jobs = jobs.isEmpty ? nil : jobs
             self.peerName = peerName
         }
 
@@ -81,6 +87,7 @@ struct RosterSnapshot: Codable, Equatable {
             live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? true
             attentionLine = try c.decodeIfPresent(String.self, forKey: .attentionLine)
             job = try c.decodeIfPresent(JobSnapshot.self, forKey: .job)
+            jobs = try c.decodeIfPresent([JobSnapshot].self, forKey: .jobs).map { Array($0.prefix(JobSpec.perSessionLimit)) }
             peerName = try c.decodeIfPresent(String.self, forKey: .peerName)
         }
     }

@@ -86,9 +86,39 @@ test("job list and job clear send their verbs", async () => {
   ]);
 });
 
-test("job watch without --probe exits non-zero and sends nothing", async () => {
+test("job watch without --probe registers an uncounted job", async () => {
   const d = await fakeDaemon();
-  const r = await run(d.sock, ["job", "watch", "--session-id", "S", "--label", "L"]);
+  const r = await run(d.sock, ["job", "watch", "--session-id", "S", "--label", "L", "--id", "presets"]);
+  d.close();
+  assert.strictEqual(r.code, 0, r.err);
+  assert.deepStrictEqual(d.requests, [
+    { verb: "job_watch", params: { sessionId: "S", id: "presets", label: "L", interval: 150 } },
+  ]);
+});
+
+test("job done and job clear pass --id; clear without it sends none", async () => {
+  const d = await fakeDaemon();
+  await run(d.sock, ["job", "done", "--session-id", "S", "--id", "presets"]);
+  await run(d.sock, ["job", "clear", "--session-id", "S", "--id", "train"]);
+  await run(d.sock, ["job", "clear", "--session-id", "S"]);
+  d.close();
+  assert.deepStrictEqual(d.requests, [
+    { verb: "job_done", params: { sessionId: "S", id: "presets" } },
+    { verb: "job_clear", params: { sessionId: "S", id: "train" } },
+    { verb: "job_clear", params: { sessionId: "S" } },
+  ]);
+});
+
+test("an empty --id is sent, so clear does not widen to every job", async () => {
+  const d = await fakeDaemon();
+  await run(d.sock, ["job", "clear", "--session-id", "S", "--id", ""]);
+  d.close();
+  assert.deepStrictEqual(d.requests, [{ verb: "job_clear", params: { sessionId: "S", id: "" } }]);
+});
+
+test("job watch without --label exits non-zero and sends nothing", async () => {
+  const d = await fakeDaemon();
+  const r = await run(d.sock, ["job", "watch", "--session-id", "S", "--probe", "P"]);
   d.close();
   assert.notStrictEqual(r.code, 0);
   assert.deepStrictEqual(d.requests, []);

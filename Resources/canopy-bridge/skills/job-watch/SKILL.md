@@ -1,11 +1,11 @@
 ---
 name: job-watch
-description: Register a long-running job (training, rendering, encoding, batch processing; anything over about 10 minutes) so Canopy shows its finish time on the sidebar and the phone. Use right after starting such a job, each time a multi-stage job moves to its next stage, and when the user asks for an ETA or how long something will take. Its pushes go to the user; without `--wake` they start no turn in this session.
+description: Register long-running jobs (training, rendering, encoding, batch processing; anything over about 10 minutes) so Canopy shows their progress and finish time on the sidebar and the phone. A session can watch several at once. Use right after starting such a job, each time a multi-stage job moves to its next stage, and when the user asks for an ETA or how long something will take. Its pushes go to the user; without `--wake` they start no turn in this session.
 ---
 
 # Show a long job's finish time in Canopy
 
-Canopy runs a probe you give it every few minutes, without you, and shows the job's progress as a ring on this session's sidebar row, with the finish time on the right. The phone shows the same. If the count stops moving, the row turns red, moves to Needs you, and the phone gets one push. When it reaches the total, the phone gets one push.
+Canopy runs a probe you give it every few minutes, without you, and shows the job's progress as a bar under this session's sidebar row, one bar per job, with the earliest finish time on the right. The phone shows a stalled job first, else the one that finishes first. If the count stops moving, the row turns red, moves to Needs you, and the phone gets one push. When it reaches the total, the phone gets one push.
 
 ## Register right after starting the job
 
@@ -18,6 +18,7 @@ canopyctl job watch --session-id "${CLAUDE_SESSION_ID}" --label "IG LOD" \
 - `--total N`: when the probe can only print a count, e.g. `--probe 'ls ~/work/project/renders/h7_final | wc -l' --total 1077`. Use `wc -l`, not `grep -c`: `grep -c` exits 1 at a count of 0, and a probe that exits non-zero counts as a failed reading.
 - `--host`: run the probe over ssh on that host (as `ssh <host> '<probe>'`). Omit it for a job on this Mac.
 - `--label`: a short name, shown on hover and in the push.
+- `--id`: names the job, so the session can watch several (letters, digits, `.`, `_`, `-`). Registering the same id again replaces that job; a registration without `--id` replaces the one other job without an id.
 - `--interval` (seconds, default 150, at least 30) and `--stall-minutes` (default: 60 until the count has moved twice, then the larger of 15 and three times the usual time between count changes). Pass `--stall-minutes` when one step can take longer than that, such as one epoch of a slow training run.
 
 ## Being woken when the job ends
@@ -40,9 +41,33 @@ echo "no final line after 12 hours"; exit 1
 
 ## A job with several stages: watch the one running now
 
-A pipeline (feature matching, then reconstruction, then training; a render, then an encode) has one count per stage. **Register the stage that is running now, with that stage's own count, and register again each time the job moves to the next stage.** Registering a later stage early (training's `step N/60000` while matching still runs) leaves the ring at 0% with no finish time, and after 60 minutes without a move the job reads as stalled and pushes a false alarm. Each stage that reaches its total sends its own "done" push. A stage with no count to read: clear the job (`canopyctl job clear --session-id "${CLAUDE_SESSION_ID}"`) until the next counted stage starts. When asked for an ETA, add your own estimate for the stages after the current one.
+A pipeline (feature matching, then reconstruction, then training; a render, then an encode) has one count per stage. **Register the stage that is running now, with that stage's own count, and register again each time the job moves to the next stage.** Registering a later stage early (training's `step N/60000` while matching still runs) leaves the bar at 0% with no finish time, and after 60 minutes without a move the job reads as stalled and pushes a false alarm. Each stage that reaches its total sends its own "done" push. A stage with no count to read: register it without `--probe` (see "A job with no count") under the same `--id`, until the next counted stage starts. When asked for an ETA, add your own estimate for the stages after the current one.
 
-Check the probe once by hand before registering: it must exit 0 and print the count last: with `--total`, no other number after the count; without it, no other `N/M` after the real one. A local probe runs with `pipefail`, so a failed stage fails the reading. One job per session; registering again replaces it.
+Check the probe once by hand before registering: it must exit 0 and print the count last: with `--total`, no other number after the count; without it, no other `N/M` after the real one. A local probe runs with `pipefail`, so a failed stage fails the reading.
+
+## Several jobs at once
+
+When this session starts several jobs (a training run on one host, an evaluation on another), register each with its own `--id`:
+
+```bash
+canopyctl job watch --session-id "${CLAUDE_SESSION_ID}" --id train --label "real3 学習" --host vast \
+  --probe 'grep -oE "epoch [0-9]+/20" /workspace/train.log | tail -1 | grep -oE "[0-9]+/20"'
+canopyctl job watch --session-id "${CLAUDE_SESSION_ID}" --id eval --label "物差しの確認" --host rt4090 \
+  --probe 'ls /data/eval/out | wc -l' --total 1077
+```
+
+At most 16 jobs per session.
+
+## A job with no count
+
+A job that prints no count (a script with no progress output, a remote check) can still be shown: register it without `--probe`. Its bar is striped and the row shows how long it has run. Mark it finished when it ends; that pushes and, with `--wake`, starts a turn, as a counted job reaching its total does:
+
+```bash
+canopyctl job watch --session-id "${CLAUDE_SESSION_ID}" --id presets --label "速い preset の確認"
+canopyctl job done --session-id "${CLAUDE_SESSION_ID}" --id presets
+```
+
+Run `job done` from the job itself when you can (`ssh s1 './check.sh'; canopyctl job done …` in a background Bash call), so it fires even if you are busy. An uncounted job is never called stalled. It keeps this session alive for up to 24 hours.
 
 ## When asked for an ETA
 
@@ -52,15 +77,16 @@ Do not ssh to look. Read what Canopy already measured:
 canopyctl job list --session-id "${CLAUDE_SESSION_ID}"
 ```
 
-`etaAt` is the finish time in unix seconds; answer with the local time. `state` is `measuring` (not enough readings yet), `running`, `stalled`, `unknown` (the probe keeps failing; `note` gives the cause and the probe's last output line) or `done`. If the job has later steps that are not counted (encoding after a render), add their time yourself.
+It prints `jobs`, every job in registration order, and `job`, the one the phone shows. `etaAt` is the finish time in unix seconds; answer with the local time. `state` is `measuring` (not enough readings yet), `running`, `stalled`, `unknown` (the probe keeps failing; `note` gives the cause and the probe's last output line) or `done`. If the job has later steps that are not counted (encoding after a render), add their time yourself.
 
 ## When the job is over or replaced
 
 ```bash
-canopyctl job clear --session-id "${CLAUDE_SESSION_ID}"
+canopyctl job clear --session-id "${CLAUDE_SESSION_ID}" --id train   # one job
+canopyctl job clear --session-id "${CLAUDE_SESSION_ID}"              # every job of this session
 ```
 
-A finished job clears its ring by itself; clear it when you abandon a job, or this session stays open.
+Finished jobs stop holding the session by themselves. Their bars stay while other jobs run, go once all are done and the row has been seen, and the next registration drops them. Clear a job you abandon, or this session stays open. `--id ""` clears only the job registered without an id.
 
 ## Limits
 
