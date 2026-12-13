@@ -618,7 +618,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// When a subagent's frame last arrived. Those frames do not set `isWorking`.
     private var lastSubagentFrameAt = Date.distantPast
 
-    /// Busy for sleep and the reaper: a turn runs, or a subagent sent a frame within the hour.
+    /// Busy for sleep and the reaper: a turn runs, or a subagent sent a frame since the last
+    /// `result`, within the hour.
     /// A background agent that `pendingBackgroundTaskIds` misses (an SSH session, or one not
     /// launched with `run_in_background`) is held only by this.
     nonisolated static func busyForHolds(working: Bool, sinceSubagentFrame: TimeInterval) -> Bool {
@@ -8687,6 +8688,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 isWorking = false
                 postTaskCompletedNotification(finalText: finalText)
             }
+            // A foreground subagent is over by now; a background one's later frames stamp it again.
+            lastSubagentFrameAt = .distantPast
             // Backstop: the turn has finished either way, so nothing should
             // still be treating a reply as in flight. The ordinary path
             // already cleared this the moment `isWorking` flipped true.

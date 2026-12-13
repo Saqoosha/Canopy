@@ -14303,8 +14303,10 @@ enum SidebarLogicProbe {
                 workShim.trackWorkingState(envelope(subagent))
                 record("working: a background subagent's frame after the turn does not mark the session working",
                        !workShim.isWorking)
-                record("working: a background subagent's frame keeps the session busy for the reaper",
-                       workShim.reaperInputs.isBusy)
+                record("working: a background subagent's frame alone keeps the session busy for the reaper",
+                       !workShim.isWorking && workShim.reaperInputs.isBusy)
+                workShim.trackWorkingState(envelope(["type": "result", "subtype": "success", "result": "ok"]))
+                record("working: a main result ends a subagent's hold", !workShim.reaperInputs.isBusy)
                 record("working: subagent activity holds until the sleep guard's stale window",
                        ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter - 1)
                            && !ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter))
