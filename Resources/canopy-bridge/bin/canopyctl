@@ -150,6 +150,13 @@ def main(argv):
         dest="slack_asker",
         help="ask as this person from a bound Slack thread: the turn is held to reads",
     )
+    send_p.add_argument(
+        "--interject",
+        action="store_true",
+        help="deliver into a running turn, as typing in the pane does, instead of queueing "
+        "until the session is idle; an idle or blocked session gets the plain send "
+        "(disposition interjected / injected / queued / refused)",
+    )
 
     for name, help_text in (
         ("status", "session_status"),
@@ -459,6 +466,8 @@ def build(args):
         params["text"] = args.text
         if args.slack_asker is not None:
             params["slackAsker"] = args.slack_asker
+        if args.interject:
+            params["interject"] = True
         return "send_message", params
     if args.cmd == "stop":
         return "stop_session", params

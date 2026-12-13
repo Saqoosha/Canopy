@@ -79,6 +79,13 @@ struct PhoneReplyQueue: Equatable {
         entries.isEmpty ? nil : entries.removeFirst()
     }
 
+    /// Removes and returns every prompt, oldest first: an interjection sends them
+    /// ahead of its own text so nothing overtakes what was said before it.
+    mutating func takeAll() -> [Entry] {
+        defer { entries.removeAll() }
+        return entries
+    }
+
     /// Empties the queue, returning how many prompts were dropped.
     ///
     /// The count is the return value rather than something the caller counts
