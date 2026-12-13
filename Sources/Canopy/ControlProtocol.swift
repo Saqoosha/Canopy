@@ -418,9 +418,6 @@ enum ControlProtocol {
         var text: String
         /// Who wrote it, when the text is a reply in a bound Slack thread.
         var slackAsker: String? = nil
-        /// Deliver into a turn that is running, as the pane's own composer does, instead of
-        /// waiting for it to end. See `ShimProcess.interjectControlMessage`.
-        var interject: Bool = false
     }
 
     /// Slack text can never write this (`slackInert`), which keeps `slackPrefix` Canopy's alone.
@@ -519,13 +516,9 @@ enum ControlProtocol {
         if let attachments = params["attachments"] as? [Any], !attachments.isEmpty {
             return .failure(ControlError("attachments are not supported"))
         }
-        let interject = params["interject"] as? Bool ?? false
-        guard params["slackAsker"] != nil else { return .success(SendMessage(text: text, interject: interject)) }
+        guard params["slackAsker"] != nil else { return .success(SendMessage(text: text)) }
         let asker = (params["slackAsker"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if asker.isEmpty { return .failure(ControlError("slackAsker was empty")) }
-        // The canopy-bridge gate holds a turn to reads by the prompt that STARTED it. An
-        // interjection joins a turn someone else started, so the asker's text would run ungated.
-        if interject { return .failure(ControlError("interject is not allowed with slackAsker")) }
         return .success(SendMessage(text: text, slackAsker: asker))
     }
 
@@ -574,14 +567,6 @@ enum ControlProtocol {
                 "replyId": replyId,
             ]
         }
-    }
-
-    /// `send_message` with `interject` when the text went into the running turn. `queuedAhead`
-    /// counts older queued messages that went in first, so the order they were sent in holds.
-    static func interjectedWire(replyId: String, queuedAhead: Int) -> [String: Any] {
-        var wire: [String: Any] = ["ok": true, "disposition": "interjected", "replyId": replyId]
-        if queuedAhead > 0 { wire["queuedAhead"] = queuedAhead }
-        return wire
     }
 
     /// `session_status` / `latest_reply` / `wait_turn` share one optional

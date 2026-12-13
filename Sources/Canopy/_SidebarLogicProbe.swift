@@ -2790,35 +2790,6 @@ enum SidebarLogicProbe {
                 record("control send: slackAsker is trimmed and kept",
                        ControlProtocol.parseSendMessage(["text": "what?", "slackAsker": " Taro "])
                            == .success(ControlProtocol.SendMessage(text: "what?", slackAsker: "Taro")))
-                record("control send: interject is off unless asked for",
-                       ControlProtocol.parseSendMessage(["text": "hi"]) == .success(ControlProtocol.SendMessage(text: "hi"))
-                           && ControlProtocol.parseSendMessage(["text": "hi", "interject": true])
-                               == .success(ControlProtocol.SendMessage(text: "hi", interject: true)))
-                record("control send: interject with slackAsker is refused (the gate reads the turn's first prompt)",
-                       ControlProtocol.parseSendMessage(["text": "what?", "slackAsker": "Taro", "interject": true])
-                           == .failure(ControlProtocol.ControlError("interject is not allowed with slackAsker")))
-                record("control send: interject goes in only while a turn runs, with a channel, nothing blocking, no first prompt pending",
-                       ShimProcess.mayInterject(blocked: false, hasChannel: true, working: true, initialPromptPending: false)
-                           && !ShimProcess.mayInterject(blocked: false, hasChannel: true, working: false, initialPromptPending: false)
-                           && !ShimProcess.mayInterject(blocked: true, hasChannel: true, working: true, initialPromptPending: false)
-                           && !ShimProcess.mayInterject(blocked: false, hasChannel: false, working: true, initialPromptPending: false)
-                           && !ShimProcess.mayInterject(blocked: false, hasChannel: true, working: true, initialPromptPending: true))
-                var interjectQueue = PhoneReplyQueue()
-                _ = interjectQueue.append(text: "first", replyId: "a")
-                _ = interjectQueue.append(text: "second", replyId: nil)
-                let takenAll = interjectQueue.takeAll()
-                record("control send: an interjection takes the whole queue, oldest first, and leaves it empty",
-                       takenAll.map(\.text) == ["first", "second"] && takenAll.map(\.replyId) == ["a", nil]
-                           && interjectQueue.isEmpty)
-                record("control send: a result finishes the turn's control id, then the interjected ones",
-                       ShimProcess.controlRepliesFinishing(inFlight: "t", joined: ["i1", "i2"]) == ["t", "i1", "i2"]
-                           && ShimProcess.controlRepliesFinishing(inFlight: nil, joined: []) == [])
-                let turnFrame = ShimProcess.userTurnMessage(channelId: "ch", text: "hey")
-                let turnInner = turnFrame["message"] as? [String: Any]
-                record("control send: an interjection is the composer's user io_message on the live channel",
-                       turnFrame["type"] as? String == "io_message" && turnFrame["channelId"] as? String == "ch"
-                           && turnInner?["type"] as? String == "user"
-                           && ((turnInner?["message"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String == "hey")
                 record("control send: a blank slackAsker is refused, not dropped",
                        ControlProtocol.parseSendMessage(["text": "what?", "slackAsker": " "])
                            == .failure(ControlProtocol.ControlError("slackAsker was empty")))
@@ -2901,12 +2872,6 @@ enum SidebarLogicProbe {
                 record("control send: queued is ok",
                        queued["ok"] as? Bool == true && queued["disposition"] as? String == "queued"
                            && queued["reason"] as? String == "session busy" && queued["reasonCode"] == nil)
-                let interjected = ControlProtocol.interjectedWire(replyId: "r4", queuedAhead: 0)
-                let interjectedAhead = ControlProtocol.interjectedWire(replyId: "r5", queuedAhead: 2)
-                record("control send: interjected is ok, and names queuedAhead only when some went first",
-                       interjected["ok"] as? Bool == true && interjected["disposition"] as? String == "interjected"
-                           && interjected["replyId"] as? String == "r4" && interjected["queuedAhead"] == nil
-                           && interjectedAhead["queuedAhead"] as? Int == 2)
                 record("control query: a missing reply id is the current turn",
                        ControlProtocol.parseSessionQuery([:]) == ControlProtocol.SessionQuery(replyId: nil))
                 record("control query: a blank reply id is the current turn",

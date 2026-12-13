@@ -1728,73 +1728,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return disposition
     }
 
-    /// Whether an `interject` send goes into the running turn now. Anything else takes the plain
-    /// path (`submitPhoneReply`): an idle session gets an ordinary new turn, and the gates that
-    /// refuse or hold a plain send keep doing so.
-    ///
-    /// `working` is the condition, because it is the one the plain queue waits out and the pane's
-    /// composer does not: typed while a turn runs, its text goes to the extension at once, and the
-    /// extension writes it to the CLI's stdin (`transportMessage`, no turn check), which folds it
-    /// into the turn ("The user sent a new message while you were working"). A pending initial
-    /// prompt has not been sent yet, so text sent now would overtake it.
-    nonisolated static func mayInterject(blocked: Bool, hasChannel: Bool, working: Bool, initialPromptPending: Bool) -> Bool {
-        !blocked && hasChannel && working && !initialPromptPending
-    }
-
-    /// The control ids a `result` finishes: the turn's own, then the ones interjected into it.
-    nonisolated static func controlRepliesFinishing(inFlight: String?, joined: [String]) -> [String] {
-        (inFlight.map { [$0] } ?? []) + joined
-    }
-
-    /// `send_message` with `interject`: delivers `text` into the running turn exactly as the
-    /// pane's composer does, through `handleWebviewMessage`, so the same bookkeeping runs
-    /// (`isWorking`, the keep-alive disarm, prompt history). Returns how many queued messages
-    /// went in ahead of it, or nil when `mayInterject` says no and nothing was sent.
-    ///
-    /// **Queued messages go first.** They were sent earlier, so delivering this one ahead of
-    /// them would change the conversation's order; the plain queue's rule is the same. A
-    /// phone reply among them loses its echo stamp (`pendingPhoneReply` holds one pair, and
-    /// a mid-turn echo is not the plain one), so the phone may draw it twice.
-    ///
-    /// `replyId` must already be registered with `noteControlReply`. It finishes with this
-    /// turn's `result`, as do the control ids of the queued messages sent with it.
-    func interjectControlMessage(text: String, replyId: String) -> Int? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              Self.mayInterject(blocked: blockingReasonForReply() != nil, hasChannel: channelId != nil,
-                                working: isWorking, initialPromptPending: boundSession?.pendingInitialPrompt != nil),
-              let channelId else { return nil }
-        let ahead = queuedPhoneReplies.takeAll()
-        for entry in ahead + [PhoneReplyQueue.Entry(replyId: replyId, text: trimmed)] {
-            if let id = entry.replyId, controlReplyIds.remove(id) != nil {
-                if controlTurnReplyId == nil { controlTurnReplyId = id } else { controlTurnJoinedReplyIds.append(id) }
-            }
-            handleWebviewMessage(Self.userTurnMessage(channelId: channelId, text: entry.text), sender: nil, isPrimary: false)
-        }
-        logger.notice("control send \(self.keepAliveLogLabel, privacy: .public): interjected mid-turn, \(ahead.count, privacy: .public) queued ahead")
-        return ahead.count
-    }
-
-    /// A typed user turn on `channelId`, the frame the pane's composer posts.
-    nonisolated static func userTurnMessage(channelId: String, text: String) -> [String: Any] {
-        [
-            "type": "io_message",
-            "channelId": channelId,
-            "done": false,
-            "message": [
-                "type": "user",
-                "session_id": "",
-                "origin": ["kind": "human"] as [String: Any],
-                "parent_tool_use_id": NSNull(),
-                "uuid": UUID().uuidString.lowercased(),
-                "message": [
-                    "role": "user",
-                    "content": [["type": "text", "text": text]],
-                ] as [String: Any],
-            ] as [String: Any],
-        ]
-    }
-
     /// Injects `text` as a user turn if one can start right now. False changes nothing: the text is
     /// not queued, so the caller keeps it and tries again. `onStarted` runs once the CLI echoes the text
     /// or ends a turn; until then a later call is refused, so one CLI never gets the text twice.
@@ -1859,7 +1792,25 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         }
         // The same envelope `requestKeepAlive` sends, with the phone's text.
         // Unlike the keep-alive, this turn is meant to be visible in the transcript and the replay.
-        sendToShim(["type": "webview_message", "message": Self.userTurnMessage(channelId: channelId, text: trimmed)])
+        sendToShim([
+            "type": "webview_message",
+            "message": [
+                "type": "io_message",
+                "channelId": channelId,
+                "done": false,
+                "message": [
+                    "type": "user",
+                    "session_id": "",
+                    "origin": ["kind": "human"] as [String: Any],
+                    "parent_tool_use_id": NSNull(),
+                    "uuid": UUID().uuidString.lowercased(),
+                    "message": [
+                        "role": "user",
+                        "content": [["type": "text", "text": trimmed]],
+                    ] as [String: Any],
+                ] as [String: Any],
+            ] as [String: Any],
+        ])
         logger.notice("roster reply \(self.keepAliveLogLabel, privacy: .public): injected")
 
         phoneReplyTimeout?.cancel()
@@ -1892,9 +1843,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// The control reply whose turn is in flight. `pendingPhoneReply` is
     /// cleared when the echo matches, long before the turn ends.
     private var controlTurnReplyId: String?
-    /// Control replies interjected into a turn whose control id is already `controlTurnReplyId`.
-    /// They finish with that turn's `result`, under the same text.
-    private var controlTurnJoinedReplyIds: [String] = []
 
     func noteControlReply(_ id: String) { controlReplyIds.insert(id) }
     func forgetControlReply(_ id: String) { controlReplyIds.remove(id) }
@@ -1961,7 +1909,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     func controlTurnSnapshot(replyId: String?) -> ControlTurnSnapshot? {
         let state = controlStateWire
         // The first-turn id lives on the session, so a shim rebuilt before sending it still reports it queued.
-        var queued = controlReplyIds.union(controlTurnJoinedReplyIds)
+        var queued = controlReplyIds
         if let firstTurn = boundSession?.pendingInitialPromptReplyId { queued.insert(firstTurn) }
         return Self.controlTurnSnapshot(state: state, replyId: replyId, inFlight: controlTurnReplyId,
                                         queued: queued, finishedId: controlFinishedReplyId,
@@ -7244,7 +7192,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         awaitedStart = nil
         discardQueuedPhoneReplies()
         controlTurnReplyId = nil
-        controlTurnJoinedReplyIds = []
         // The id of an event streamed by the shim that just died. The
         // reconnected session's first completion would otherwise carry it,
         // and the phone would drop that push against an event from before
@@ -8708,9 +8655,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
-            // A background subagent's frames keep arriving after
-            // the main turn's `result`, and only the next main `result`
-            // clears `isWorking`: the session looked busy for hours, so
+            // A background subagent's frames keep arriving after the main
+            // turn's `result`, and only the next main `result` clears
+            // `isWorking`: the session looked busy for hours, so
             // send_message stayed queued (CLI 2.1.345, measured).
             if Self.isMainConversationMessage(ioMsg) { isWorking = true } else { lastSubagentFrameAt = Date() }
         case "user":
@@ -8726,7 +8673,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.attentionLine = AttentionLine.forTurnEnd(finalText: finalText)
             attentionLineIsRequest = false
             let finishedControlReply = controlTurnReplyId
-            for replyId in Self.controlRepliesFinishing(inFlight: controlTurnReplyId, joined: controlTurnJoinedReplyIds) {
+            if let replyId = controlTurnReplyId {
                 controlFinishedReplyId = replyId
                 controlFinishedTexts[replyId] = finalText ?? ""
                 controlFinishedOrder.append(replyId)
@@ -8734,9 +8681,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     let old = controlFinishedOrder.removeFirst()
                     controlFinishedTexts.removeValue(forKey: old)
                 }
+                controlTurnReplyId = nil
             }
-            controlTurnReplyId = nil
-            controlTurnJoinedReplyIds = []
             if isWorking {
                 isWorking = false
                 postTaskCompletedNotification(finalText: finalText)

@@ -172,7 +172,7 @@ final class ControlSession {
                 return
             }
             guard let asker = message.slackAsker else {
-                reply(request, Self.submitControlMessage(message.text, to: shim, interject: message.interject))
+                reply(request, Self.submitControlMessage(message.text, to: shim))
                 return
             }
             switch ControlProtocol.slackDelivery(asker: asker, text: message.text, isRemote: shim.remoteHost != nil,
@@ -184,16 +184,12 @@ final class ControlSession {
     }
 
     /// `send_message`'s delivery, also used by a resume that names a session already running
-    /// and by `SlackBridge`. With `interject`, a running turn takes the text now; anything else
-    /// takes the plain path below, unchanged.
-    static func submitControlMessage(_ text: String, to shim: ShimProcess, interject: Bool = false) -> [String: Any] {
+    /// and by `SlackBridge`.
+    static func submitControlMessage(_ text: String, to shim: ShimProcess) -> [String: Any] {
         let replyId = UUID().uuidString.lowercased()
         // No-op when a client already holds a channel; opens one when the session has none.
         shim.launchHeadlessChannel()
         shim.noteControlReply(replyId)
-        if interject, let queuedAhead = shim.interjectControlMessage(text: text, replyId: replyId) {
-            return ControlProtocol.interjectedWire(replyId: replyId, queuedAhead: queuedAhead)
-        }
         let disposition = shim.submitPhoneReply(text: text, replyId: replyId)
         if case .refused = disposition {
             shim.forgetControlReply(replyId)

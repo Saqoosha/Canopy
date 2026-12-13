@@ -270,28 +270,13 @@ the canopy-bridge mod then holds the session to read-only tools (see
 remote session, one whose gate has not reported `ready`, or one in
 `bypassPermissions`.
 
-Optional `interject` (bool, default false): deliver the text into a turn that
-is running, the way text typed in the pane's composer reaches it mid-turn (the
-CLI folds it in as "The user sent a new message while you were working"),
-instead of queueing it until the session is idle. It takes effect only while
-the session is `working`, has a channel, has no pending initial prompt, and is
-not refused by the table below; otherwise the send takes the plain path and
-reports `injected`, `queued` or `refused` as usual. Messages already in the
-queue are delivered first, in order, so nothing overtakes what was sent before
-it; `queuedAhead` counts them. The `replyId` finishes with the running turn's
-`result` (the queued control messages sent with it finish with the same text).
-`interject` with `slackAsker` is an error (`"interject is not allowed with
-slackAsker"`): the gate holds a turn to reads by the prompt that started it, so
-a Slack reply joined to someone else's turn would run ungated.
-
 Result:
 
 ```json
 {"ok":true,"disposition":"injected","replyId":"<id>"}
-{"ok":true,"disposition":"interjected","replyId":"<id>","queuedAhead":1}
 ```
 
-`disposition` is `injected`, `interjected` (only with `interject`), `queued`, or `refused`. `ok` is false only for
+`disposition` is `injected`, `queued`, or `refused`. `ok` is false only for
 `refused`. `queued` and `refused` may include `reason`. `replyId` identifies
 this control turn for the status verbs — always pass it on follow-up calls.
 

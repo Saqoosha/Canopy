@@ -123,15 +123,3 @@ test("job watch without --label exits non-zero and sends nothing", async () => {
   assert.notStrictEqual(r.code, 0);
   assert.deepStrictEqual(d.requests, []);
 });
-
-test("send --interject asks for mid-turn delivery; plain send does not", async () => {
-  const d = await fakeDaemon({ ok: true, disposition: "interjected", replyId: "r" });
-  const r = await run(d.sock, ["send", "--session-id", "S", "--text", "hi", "--interject"]);
-  await run(d.sock, ["send", "--session-id", "S", "--text", "hi"]);
-  d.close();
-  assert.strictEqual(r.code, 0, r.err);
-  assert.deepStrictEqual(d.requests, [
-    { verb: "send_message", params: { sessionId: "S", text: "hi", interject: true } },
-    { verb: "send_message", params: { sessionId: "S", text: "hi" } },
-  ]);
-});
