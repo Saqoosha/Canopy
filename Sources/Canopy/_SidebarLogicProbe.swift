@@ -10242,6 +10242,9 @@ enum SidebarLogicProbe {
                    ShimProcess.keepAliveDisposition(assistantMsg, inFlight: true, echoSeen: true) == .swallow)
             record("disposition swallows a stream_event after the echo",
                    ShimProcess.keepAliveDisposition(streamMsg, inFlight: true, echoSeen: true) == .swallow)
+            record("disposition passes a background subagent's frame through after the echo",
+                   ShimProcess.keepAliveDisposition(envelope(["type": "assistant", "parent_tool_use_id": "toolu_bg"]),
+                                                    inFlight: true, echoSeen: true) == .passThrough)
             record("disposition never swallows rate_limit_event",
                    ShimProcess.keepAliveDisposition(rateLimitMsg, inFlight: true, echoSeen: true) == .passThrough)
             // Claiming a result without the echo eats the next REAL turn's
@@ -14295,6 +14298,21 @@ enum SidebarLogicProbe {
             record("event: an NSNull parent is the main conversation",
                    SessionEvent.events(from: envelope(mainWithNull), sessionId: "S", resumeId: nil,
                                        at: now, nextId: ids).first?.text == "from the main session")
+            do {
+                let workShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                workShim.trackWorkingState(envelope(subagent))
+                record("working: a background subagent's frame after the turn does not mark the session working",
+                       !workShim.isWorking)
+                record("working: a background subagent's frame alone keeps the session busy for the reaper",
+                       !workShim.isWorking && workShim.reaperInputs.isBusy)
+                workShim.trackWorkingState(envelope(["type": "result", "subtype": "success", "result": "ok"]))
+                record("working: a main result ends a subagent's hold", !workShim.reaperInputs.isBusy)
+                record("working: subagent activity holds until the sleep guard's stale window",
+                       ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter - 1)
+                           && !ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter))
+                workShim.trackWorkingState(envelope(mainWithNull))
+                record("working: a main-conversation frame marks the session working", workShim.isWorking)
+            }
             record("event: an absent parent is the main conversation",
                    SessionEvent.events(from: envelope(assistant), sessionId: "S", resumeId: nil,
                                        at: now, nextId: ids).count == 1)
