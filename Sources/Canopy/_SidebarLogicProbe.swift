@@ -10277,6 +10277,9 @@ enum SidebarLogicProbe {
                    ShimProcess.keepAliveDisposition(assistantMsg, inFlight: true, echoSeen: true) == .swallow)
             record("disposition swallows a stream_event after the echo",
                    ShimProcess.keepAliveDisposition(streamMsg, inFlight: true, echoSeen: true) == .swallow)
+            record("disposition passes a background subagent's frame through after the echo",
+                   ShimProcess.keepAliveDisposition(envelope(["type": "assistant", "parent_tool_use_id": "toolu_bg"]),
+                                                    inFlight: true, echoSeen: true) == .passThrough)
             record("disposition never swallows rate_limit_event",
                    ShimProcess.keepAliveDisposition(rateLimitMsg, inFlight: true, echoSeen: true) == .passThrough)
             // Claiming a result without the echo eats the next REAL turn's
@@ -14335,6 +14338,11 @@ enum SidebarLogicProbe {
                 workShim.trackWorkingState(envelope(subagent))
                 record("working: a background subagent's frame after the turn does not mark the session working",
                        !workShim.isWorking)
+                record("working: a background subagent's frame keeps the session busy for the reaper",
+                       workShim.reaperInputs.isBusy)
+                record("working: subagent activity holds until the sleep guard's stale window",
+                       ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter - 1)
+                           && !ShimProcess.busyForHolds(working: false, sinceSubagentFrame: SleepGuardPolicy.staleAfter))
                 workShim.trackWorkingState(envelope(mainWithNull))
                 record("working: a main-conversation frame marks the session working", workShim.isWorking)
             }

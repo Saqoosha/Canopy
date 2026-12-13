@@ -133,7 +133,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     var reaperInputs: SessionReaper.Inputs {
         SessionReaper.Inputs(
             attachedClients: mirrors.count + (webView == nil ? 0 : 1),
-            isBusy: SessionReaper.isBusy(working: isWorking, permissionPending: !pendingPermissionRequestIds.isEmpty,
+            isBusy: SessionReaper.isBusy(working: busyForHolds, permissionPending: !pendingPermissionRequestIds.isEmpty,
                                          asking: lastAssistantHadAskUserQuestion,
                                          backgroundTasks: pendingBackgroundTaskIds.count),
             quietSince: quietSince,
@@ -615,11 +615,23 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
     /// When a turn last started, a permission request arrived, or the CLI last sent a frame (`SleepGuardPolicy.sessionHolds`).
     private var lastSessionActivityAt = Date.distantPast
+    /// When a subagent's frame last arrived. Those frames do not set `isWorking`.
+    private var lastSubagentFrameAt = Date.distantPast
+
+    /// Busy for sleep and the reaper: a turn runs, or a subagent sent a frame within the hour.
+    /// A background agent that `pendingBackgroundTaskIds` misses (an SSH session, or one not
+    /// launched with `run_in_background`) is held only by this.
+    nonisolated static func busyForHolds(working: Bool, sinceSubagentFrame: TimeInterval) -> Bool {
+        working || sinceSubagentFrame < SleepGuardPolicy.staleAfter
+    }
+    private var busyForHolds: Bool {
+        Self.busyForHolds(working: isWorking, sinceSubagentFrame: Date().timeIntervalSince(lastSubagentFrameAt))
+    }
 
     /// The Mac should stay awake for this session (`SleepGuard`). Rules in `SleepGuardPolicy.sessionHolds`.
     var holdsSystemAwake: Bool {
         isLive && SleepGuardPolicy.sessionHolds(
-            working: isWorking, waitingOnHuman: !pendingPermissionRequestIds.isEmpty || lastAssistantHadAskUserQuestion,
+            working: busyForHolds, waitingOnHuman: !pendingPermissionRequestIds.isEmpty || lastAssistantHadAskUserQuestion,
             reconcilableBackgroundTasks: remoteHost == nil ? pendingBackgroundTaskIds.count : 0,
             sinceActivity: Date().timeIntervalSince(lastSessionActivityAt))
     }
@@ -1962,17 +1974,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         phoneReplyInFlight = false
         phoneReplyTimeout?.cancel()
         phoneReplyTimeout = nil
-        // **An accepted trade, not an oversight.** This function is also
-        // reached from `isWorking`'s false→true edge, and a frame from an
-        // already-running background agent can take that edge before the
-        // CLI's echo arrives — destroying a stamp that was about to match,
-        // so the phone draws its local record AND the event. That is a
-        // visible duplicate. What it replaces is invisible: a pair left
-        // standing silently swallowed a later Mac-typed turn. Trading an
-        // invisible loss for a rare visible duplicate is the right direction,
-        // and splitting the teardown to clear the pair on only some of the
-        // three paths would be two guards covering each other.
-        //
         // **The echo cannot arrive after the flight ends**, so a pair still
         // sitting here is one whose echo never came — the watchdog fired, the
         // shim died, or the CLI reshaped the frame. Left in place it stamps
@@ -2429,7 +2430,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             // Only after the echo. Before it, a turn on the wire cannot be
             // ours — the CLI has not acknowledged our injection yet — and
             // swallowing it would hide somebody else's reply from the
-            // trackers.
+            // trackers. A background subagent's frames are never the refresh's.
+            guard isMainConversationMessage(ioMsg) else { return .passThrough }
             return echoSeen ? .swallow : .passThrough
 
         case "result":
@@ -8706,11 +8708,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
-            // A background subagent's `assistant` frames keep arriving after
+            // A background subagent's frames keep arriving after
             // the main turn's `result`, and only the next main `result`
             // clears `isWorking`: the session looked busy for hours, so
             // send_message stayed queued (CLI 2.1.345, measured).
-            if Self.isMainConversationMessage(ioMsg) { isWorking = true }
+            if Self.isMainConversationMessage(ioMsg) { isWorking = true } else { lastSubagentFrameAt = Date() }
         case "user":
             if let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
             if let awaited = awaitedStart, Self.echoes(awaited.text, ioMsg) { confirmAwaitedStart() }
