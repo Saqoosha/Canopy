@@ -104,7 +104,7 @@ struct SubagentInfo: Identifiable, Equatable {
 /// - progress: subagent assistant messages arrive with `parent_tool_use_id`
 ///             set to the launching tool_use id; their `usage` gives tokens
 /// - done:     user message with a matching `tool_result` block
-/// - new turn: a real user prompt (no tool_result blocks) clears the list
+/// - new turn: a real user prompt (no tool_result blocks) clears the list, except running bg rows
 ///
 /// Pure value type so `_SidebarLogicProbe` can exercise it without spawning
 /// a shim.
@@ -346,7 +346,7 @@ struct SubagentTracker {
         //      row and finish it (except bg rows — their initial tool_result
         //      is an ack, not completion).
         //   2. `content: "some prompt"` (String) — the user actually typed
-        //      something, so drop the previous turn's rows.
+        //      something, so drop the previous turn's rows (not running bg ones).
         // Anything else (empty content array, single dict wrapper, missing
         // content) is malformed by our contract; preserving rows is safer
         // than clearing them silently, and a legitimate CLI shape drift
@@ -400,8 +400,9 @@ struct SubagentTracker {
         // prompt as-is.
         guard msg["content"] is String else { return false }
         turnEnded = false
-        guard !rows.isEmpty else { return false }
-        rows = []
-        return true
+        // Running bg rows stay, as on the `message_start` clear: their agents are still working.
+        let before = rows.count
+        rows.removeAll { !($0.runInBackground && $0.isRunning) }
+        return rows.count != before
     }
 }

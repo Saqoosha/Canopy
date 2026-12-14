@@ -1050,7 +1050,39 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
     /// Tracks Agent tool subagent activity for the native CLI-style task
     /// list. Snapshots are pushed to `statusBarData.subagents` on change.
-    private var subagentTracker = SubagentTracker()
+    /// Its running background agents also reach the session's job bars (`syncAgentJobs`).
+    private var subagentTracker = SubagentTracker() {
+        didSet { syncAgentJobs() }
+    }
+
+    /// The background agents last handed to `JobWatcher.syncAgents`; nil until the first sync,
+    /// so a new shim also ends the agent jobs a dead CLI left running.
+    private var syncedAgentIds: [String]?
+    /// The session id `syncedAgentIds` went to; a new id (a cleared conversation) ends the old one's jobs.
+    private var syncedAgentResumeId: String?
+
+    /// Shows each running background subagent as an uncounted job on the sidebar row, so its
+    /// bar does not depend on the model registering it with `canopyctl job watch`. Only where
+    /// `JobWatcher` runs (the daemon); a row that leaves the running set marks its job done.
+    private func syncAgentJobs() {
+        let running = Self.agentJobInput(subagentTracker.rows)
+        let ids = running.map(\.toolUseId)
+        guard !agentJobsAwaitHistory, JobWatcher.shared.isStarted, remoteHost == nil,
+              let resumeId = boundSession?.resumeId,
+              ids != syncedAgentIds || resumeId != syncedAgentResumeId else { return }
+        if let old = syncedAgentResumeId, old != resumeId { JobWatcher.shared.syncAgents(resumeId: old, running: []) }
+        (syncedAgentIds, syncedAgentResumeId) = (ids, resumeId)
+        JobWatcher.shared.syncAgents(resumeId: resumeId, running: running)
+    }
+
+    /// True while the historic-id loader runs: a `--resume` replays old Agent launches as live
+    /// rows until it lands, and those must not become bars.
+    private var agentJobsAwaitHistory = false
+
+    /// The rows that get a job bar: background agents still running.
+    nonisolated static func agentJobInput(_ rows: [SubagentInfo]) -> [(toolUseId: String, label: String)] {
+        rows.filter { $0.runInBackground && $0.isRunning }.map { ($0.id, $0.label) }
+    }
 
     /// Which subagent frames mirror pages, Mac and phone, receive; see `MirrorSubagentFilter`.
     private var mirrorSubagentFilter = MirrorSubagentFilter()
@@ -2845,11 +2877,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             {
                 self.historicJsonlBound = Self.jsonlFileSize(path: path) ?? 0
                 let bound = self.historicJsonlBound
+                self.agentJobsAwaitHistory = true
                 Self.bgHistoricLoadQueue.async { [weak self] in
                     let ids = Self.extractToolUseIds(fromPath: path, upToOffset: bound)
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
                         self.historicToolUseIds = ids
+                        self.agentJobsAwaitHistory = false
                         // Same historic gate for the subagent activity list —
                         // `loadHistoricIds` atomically installs the set and
                         // returns the number of live rows purged (rows that
