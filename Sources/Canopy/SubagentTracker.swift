@@ -400,8 +400,9 @@ struct SubagentTracker {
         // prompt as-is.
         guard msg["content"] is String else { return false }
         turnEnded = false
-        guard !rows.isEmpty else { return false }
-        rows = []
-        return true
+        // Running bg rows stay, as on the `message_start` clear: their agents are still working.
+        let before = rows.count
+        rows.removeAll { !($0.runInBackground && $0.isRunning) }
+        return rows.count != before
     }
 }

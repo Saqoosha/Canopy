@@ -36,8 +36,9 @@ struct JobSpec: Codable, Equatable {
 
     /// The job id of a background subagent's job, from its Agent `tool_use` id.
     static func agentJobId(toolUseId: String) -> String {
-        "agent-" + String(toolUseId.replacingOccurrences(of: "toolu_", with: "")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(idLimit - 6))
+        let prefix = "agent-"
+        return prefix + String(toolUseId.replacingOccurrences(of: "toolu_", with: "")
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(idLimit - prefix.count))
     }
     var key: String { Self.key(resumeId: resumeId, id: id) }
 
@@ -178,6 +179,7 @@ struct JobTrack: Codable, Equatable {
         snap.wakeOwedAt = wakeOwedAt
         snap.id = spec.id
         snap.startedAt = registeredAt
+        snap.agent = spec.isAgent
         return snap
     }
 
@@ -239,12 +241,12 @@ final class JobWatcher {
         guard FileManager.default.fileExists(atPath: persistURL.path) else { return }
         do {
             let saved = try JSONDecoder().decode([JobTrack].self, from: Data(contentsOf: persistURL))
-                .filter { !$0.spec.isAgent }
-            for track in saved {
+            let kept = Self.persistable(saved)
+            for track in kept {
                 tracks[track.spec.key] = track
                 schedule(track.spec.key, interval: track.spec.interval)
             }
-            logger.notice("restored \(saved.count) job(s)")
+            logger.notice("restored \(kept.count) job(s)")
         } catch {
             let aside = persistURL.appendingPathExtension("bad")
             try? FileManager.default.removeItem(at: aside)
@@ -279,7 +281,7 @@ final class JobWatcher {
         return true
     }
 
-    /// `job done` for an uncounted job: pushes and wakes as a counted job reaching its total does.
+    /// `job done` for an uncounted job.
     /// Nil when the session has no job `id`; the snapshot unchanged when it is counted or done.
     func markDone(resumeId: String, id: String) -> JobSnapshot? {
         let key = JobSpec.key(resumeId: resumeId, id: id)
@@ -295,19 +297,23 @@ final class JobWatcher {
         return snap
     }
 
-    /// Whether this process keeps the jobs (the daemon). Elsewhere a registration would write
-    /// a jobs file nothing reads.
+    /// Whether this process keeps the jobs (the daemon).
     var isStarted: Bool { store != nil }
 
     /// Makes the session's subagent jobs match the background agents now running: registers the
     /// new ones as uncounted jobs and marks the ones that ended done, without a push.
     func syncAgents(resumeId: String, running: [(toolUseId: String, label: String)]) {
         let plan = Self.agentSync(tracks, resumeId: resumeId, running: running)
+        // Finish first: a finished job is pruned by the next registration, which frees its slot.
+        for id in plan.finish { _ = markDone(resumeId: resumeId, id: id) }
         for spec in plan.register where watch(spec) == nil {
             logger.notice("agent job not shown: session \(resumeId.prefix(8), privacy: .public) holds \(JobSpec.perSessionLimit, privacy: .public) jobs")
         }
-        for id in plan.finish { _ = markDone(resumeId: resumeId, id: id) }
+        publish(resumeId)
     }
+
+    /// The jobs the jobs file keeps and restores: not agent jobs, whose CLI dies with the daemon.
+    nonisolated static func persistable(_ tracks: [JobTrack]) -> [JobTrack] { tracks.filter { !$0.spec.isAgent } }
 
     /// What `syncAgents` changes: the specs to register, and the ids of agent jobs to mark done.
     nonisolated static func agentSync(_ tracks: [String: JobTrack], resumeId: String,
@@ -317,7 +323,7 @@ final class JobWatcher {
         let known = Set(mine.map(\.spec.id))
         let register = running.filter { !known.contains(JobSpec.agentJobId(toolUseId: $0.toolUseId)) }.map {
             JobSpec(resumeId: resumeId, label: String($0.label.prefix(JobSpec.labelLimit)), probe: nil, host: nil,
-                    total: nil, interval: 3600, stallMinutes: nil, wake: false,
+                    total: nil, interval: 150, stallMinutes: nil, wake: false,
                     jobId: JobSpec.agentJobId(toolUseId: $0.toolUseId), agent: true)
         }
         let finish = mine.filter { !live.contains($0.spec.id) && $0.lastState != .done }.map(\.spec.id).sorted()
@@ -338,6 +344,7 @@ final class JobWatcher {
     nonisolated static func registering(_ spec: JobSpec, into tracks: [String: JobTrack], at now: Date) -> [String: JobTrack]? {
         var next = tracks.filter { key, track in
             key == spec.key || track.spec.resumeId != spec.resumeId || track.lastState != .done || track.wakePending != nil
+                || (spec.isAgent && !track.spec.isAgent)  // an agent starting must not take a canopyctl job's done bar
         }
         if next[spec.key] == nil, next.values.filter({ $0.spec.resumeId == spec.resumeId }).count >= JobSpec.perSessionLimit {
             return nil
@@ -460,8 +467,8 @@ final class JobWatcher {
 
     /// One push to the phone when a job moves into `done` or `stalled`.
     private func notify(_ key: String, from previous: JobState?, to snap: JobSnapshot) {
-        guard let track = tracks[key], !track.spec.isAgent, let session = session(track.spec.resumeId),
-              Self.shouldPush(from: previous, to: snap.state), let text = Self.pushText(snap) else { return }
+        guard let track = tracks[key], let session = session(track.spec.resumeId),
+              Self.notifies(track.spec, from: previous, to: snap.state), let text = Self.pushText(snap) else { return }
         RosterNotifier.post(kind: snap.state == .done ? .jobDone : .jobStalled,
                             sessionId: session.id.uuidString, resumeId: session.resumeId,
                             title: text.title, body: text.body, answerable: false,
@@ -541,7 +548,8 @@ final class JobWatcher {
     /// turn holds in any state, for that time from `wakeOwedAt`; `done` holds only by one. An
     /// uncounted job holds while running, for `uncountedHoldSeconds`.
     nonisolated static func holdsSession(_ job: JobSnapshot?, now: Date = Date()) -> Bool {
-        guard let job else { return false }
+        // The CLI running the agent is alive and busy; #487 keeps bg subagents from holding a session.
+        guard let job, !job.agent else { return false }
         if let owed = job.wakeOwedAt, now.timeIntervalSince(owed) < stalledHoldSeconds { return true }
         if job.uncounted {
             return job.state == .running && (job.startedAt.map { now.timeIntervalSince($0) < uncountedHoldSeconds } ?? true)
@@ -559,6 +567,11 @@ final class JobWatcher {
     nonisolated static func shouldPush(from previous: JobState?, to next: JobState) -> Bool {
         guard let previous, previous != next else { return false }
         return next == .stalled || next == .done
+    }
+
+    /// `shouldPush`, except an agent job never pushes: its report already reaches the session.
+    nonisolated static func notifies(_ spec: JobSpec, from previous: JobState?, to next: JobState) -> Bool {
+        !spec.isAgent && shouldPush(from: previous, to: next)
     }
 
     static func pushText(_ job: JobSnapshot) -> (title: String, body: String)? {
@@ -672,7 +685,7 @@ final class JobWatcher {
 
     private func save() {
         do {
-            let data = try JSONEncoder().encode(Array(tracks.values))
+            let data = try JSONEncoder().encode(Self.persistable(Array(tracks.values)))
             try data.write(to: persistURL, options: .atomic)
             // Probes are commands canopyd runs: no other process should read or edit them.
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: persistURL.path)
