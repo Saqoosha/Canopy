@@ -1050,7 +1050,27 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
     /// Tracks Agent tool subagent activity for the native CLI-style task
     /// list. Snapshots are pushed to `statusBarData.subagents` on change.
-    private var subagentTracker = SubagentTracker()
+    /// Every change also reaches the session's job bars (`syncAgentJobs`).
+    private var subagentTracker = SubagentTracker() {
+        didSet { syncAgentJobs() }
+    }
+
+    /// The background agents last handed to `JobWatcher.syncAgents`; nil until the first sync,
+    /// so a new shim also ends the agent jobs a dead CLI left running.
+    private var syncedAgentIds: [String]?
+
+    /// Shows each running background subagent as an uncounted job on the sidebar row, so its
+    /// bar does not depend on the model registering it with `canopyctl job watch`. Only where
+    /// `JobWatcher` runs (the daemon); a row that leaves the running set, finished or dropped by
+    /// a reset, marks its job done.
+    private func syncAgentJobs() {
+        let running = subagentTracker.rows.filter { $0.runInBackground && $0.isRunning }
+        let ids = running.map(\.id)
+        guard ids != syncedAgentIds, JobWatcher.shared.isStarted, remoteHost == nil,
+              let resumeId = boundSession?.resumeId else { return }
+        syncedAgentIds = ids
+        JobWatcher.shared.syncAgents(resumeId: resumeId, running: running.map { ($0.id, $0.label) })
+    }
 
     /// Which subagent frames mirror pages, Mac and phone, receive; see `MirrorSubagentFilter`.
     private var mirrorSubagentFilter = MirrorSubagentFilter()

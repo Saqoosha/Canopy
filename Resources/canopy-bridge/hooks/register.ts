@@ -839,16 +839,18 @@ export function register(on) {
     const r = await next(e)
     const command = e.command ?? ''
     if (r?.deny || r?.isError) return r
-    const sid = await $.session.id()
+    // A subagent shares the session id: keyed by agent too, its note does not silence the main
+    // conversation's for 30 minutes. Without `agentId` on the event the key is the session's.
+    const key = `job-nudge:${await $.session.id()}${typeof e.agentId === 'string' && e.agentId ? `:${e.agentId}` : ''}`
     if (REGISTERS_JOB.test(command)) {
-      await $.store.delete(`job-nudge:${sid}`).catch(() => {})
+      await $.store.delete(key).catch(() => {})
       return r
     }
     if (!e.run_in_background && !LONG_JOB.test(command)) return r
     const now = await $.clock.now()
-    const last = await $.store.get(`job-nudge:${sid}`).catch(() => undefined)
+    const last = await $.store.get(key).catch(() => undefined)
     if (typeof last === 'number' && now - last < JOB_NUDGE_EVERY_MS) return r
-    await $.store.set(`job-nudge:${sid}`, now).catch(() => {})
+    await $.store.set(key, now).catch(() => {})
     return { ...r, context: [...(r.context ?? []), JOB_NUDGE] }
   })
 }

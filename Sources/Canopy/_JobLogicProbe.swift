@@ -586,6 +586,39 @@ enum JobLogicProbe {
                    && !JobSpec.isValidId("") && !JobSpec.isValidId(String(repeating: "a", count: JobSpec.idLimit + 1))
                    && !JobSpec.isValidId("ジョブ"), "")
         multiJobReview(record, t0: t0, loose: loose, stalled: stalled)
+        agentJobs(record, t0: t0)
+    }
+
+    /// Background subagents shown as uncounted jobs (`JobWatcher.agentSync`).
+    private static func agentJobs(_ record: (String, Bool, String) -> Void, t0: Date) {
+        let a = "toolu_01Sbf4yXFDLgMqGevx3mtiA6", b = "toolu_019EjbZatUjSsrnKS5oX6JM7"
+        let longLabel = String(repeating: "x", count: JobSpec.labelLimit + 5)
+        let first = JobWatcher.agentSync([:], resumeId: "A", running: [(a, "Fit the plant"), (b, longLabel)])
+        record("agent jobs: each new background agent is registered, uncounted, without push or wake",
+               first.register.map(\.id) == [JobSpec.agentJobId(toolUseId: a), JobSpec.agentJobId(toolUseId: b)]
+                   && first.register.allSatisfy { $0.isAgent && $0.probe == nil && $0.wake == false }
+                   && first.register[1].label.count == JobSpec.labelLimit && first.finish.isEmpty, "\(first)")
+        record("agent jobs: the id is a valid job id", JobSpec.isValidId(JobSpec.agentJobId(toolUseId: a)),
+               JobSpec.agentJobId(toolUseId: a))
+
+        var tracks: [String: JobTrack] = [:]
+        for spec in first.register { tracks = JobWatcher.registering(spec, into: tracks, at: t0)! }
+        let mine = JobSpec(resumeId: "A", label: "train", probe: nil, host: nil, total: nil, interval: 150,
+                           stallMinutes: nil, jobId: "train")
+        tracks = JobWatcher.registering(mine, into: tracks, at: t0)!
+        let other = JobWatcher.registering(JobSpec(resumeId: "B", label: "x", probe: nil, host: nil, total: nil, interval: 3600,
+                                                   stallMinutes: nil, wake: false, jobId: JobSpec.agentJobId(toolUseId: b), agent: true),
+                                           into: tracks, at: t0)!
+        let next = JobWatcher.agentSync(other, resumeId: "A", running: [(a, "Fit the plant")])
+        record("agent jobs: an agent that left the running set is finished; a running one is not registered again",
+               next.register.isEmpty && next.finish == [JobSpec.agentJobId(toolUseId: b)], "\(next)")
+        let none = JobWatcher.agentSync(other, resumeId: "A", running: [])
+        record("agent jobs: a job registered with canopyctl, and another session's agent job, are left alone",
+               Set(none.finish) == Set([a, b].map { JobSpec.agentJobId(toolUseId: $0) }), "\(none)")
+        var ended = other
+        ended[JobSpec.key(resumeId: "A", id: JobSpec.agentJobId(toolUseId: b))]?.lastState = .done
+        record("agent jobs: a job already done is not finished again",
+               JobWatcher.agentSync(ended, resumeId: "A", running: [(a, "Fit the plant")]).finish.isEmpty, "")
     }
 
     /// Findings from /ship-it on #486.

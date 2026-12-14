@@ -7,6 +7,8 @@ description: Register long-running jobs (training, rendering, encoding, batch pr
 
 Canopy runs a probe you give it every few minutes, without you, and shows the job's progress as a bar under this session's sidebar row, one bar per job, with the earliest finish time on the right. The phone shows a stalled job first, else the one that finishes first. If the count stops moving, the row turns red, moves to Needs you, and the phone gets one push. When it reaches the total, the phone gets one push.
 
+Background subagents (Agent with `run_in_background`) need no registration: Canopy shows each one as a striped bar labelled with its description while it runs, and ends the bar when it finishes. Register the jobs those agents start, as below, when they have a count.
+
 ## Register right after starting the job
 
 ```bash

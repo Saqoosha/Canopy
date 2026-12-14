@@ -76,3 +76,10 @@ test('a launch that registers its own job gets no note', async ($, on) => {
   const r = await $.tool.call({ tool: 'Bash', command: 'nohup python t.py & canopyctl job watch --session-id x --id t --label t' })
   expect(nudged(r)).toBe(false)
 })
+
+test("a subagent's note does not use up the main conversation's", async ($, on) => {
+  engine(on)
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup a &', agentId: 'sub1' }))).toBe(true)
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup b &' }))).toBe(true)
+  expect(nudged(await $.tool.call({ tool: 'Bash', command: 'nohup c &', agentId: 'sub1' }))).toBe(false)
+})

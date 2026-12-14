@@ -27,8 +27,18 @@ struct JobSpec: Codable, Equatable {
     /// `--id`; nil (a registration from before the field, or none given) is the session's
     /// one unnamed job, which a new unnamed registration replaces.
     var jobId: String? = nil
+    /// Registered by Canopy for a background subagent, not by `canopyctl`: no push, no wake,
+    /// and it does not outlive the daemon, whose restart ends the CLI that ran the agent.
+    var agent: Bool? = nil
 
     var id: String { jobId ?? "" }
+    var isAgent: Bool { agent == true }
+
+    /// The job id of a background subagent's job, from its Agent `tool_use` id.
+    static func agentJobId(toolUseId: String) -> String {
+        "agent-" + String(toolUseId.replacingOccurrences(of: "toolu_", with: "")
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(idLimit - 6))
+    }
     var key: String { Self.key(resumeId: resumeId, id: id) }
 
     /// The watcher's key: a session's jobs are told apart by id. `isValidId` keeps a newline out of an id.
@@ -229,6 +239,7 @@ final class JobWatcher {
         guard FileManager.default.fileExists(atPath: persistURL.path) else { return }
         do {
             let saved = try JSONDecoder().decode([JobTrack].self, from: Data(contentsOf: persistURL))
+                .filter { !$0.spec.isAgent }
             for track in saved {
                 tracks[track.spec.key] = track
                 schedule(track.spec.key, interval: track.spec.interval)
@@ -282,6 +293,35 @@ final class JobWatcher {
         notify(key, from: previous, to: snap)
         deliverWake(key)
         return snap
+    }
+
+    /// Whether this process keeps the jobs (the daemon). Elsewhere a registration would write
+    /// a jobs file nothing reads.
+    var isStarted: Bool { store != nil }
+
+    /// Makes the session's subagent jobs match the background agents now running: registers the
+    /// new ones as uncounted jobs and marks the ones that ended done, without a push.
+    func syncAgents(resumeId: String, running: [(toolUseId: String, label: String)]) {
+        let plan = Self.agentSync(tracks, resumeId: resumeId, running: running)
+        for spec in plan.register where watch(spec) == nil {
+            logger.notice("agent job not shown: session \(resumeId.prefix(8), privacy: .public) holds \(JobSpec.perSessionLimit, privacy: .public) jobs")
+        }
+        for id in plan.finish { _ = markDone(resumeId: resumeId, id: id) }
+    }
+
+    /// What `syncAgents` changes: the specs to register, and the ids of agent jobs to mark done.
+    nonisolated static func agentSync(_ tracks: [String: JobTrack], resumeId: String,
+                                      running: [(toolUseId: String, label: String)]) -> (register: [JobSpec], finish: [String]) {
+        let mine = tracks.values.filter { $0.spec.resumeId == resumeId && $0.spec.isAgent }
+        let live = Set(running.map { JobSpec.agentJobId(toolUseId: $0.toolUseId) })
+        let known = Set(mine.map(\.spec.id))
+        let register = running.filter { !known.contains(JobSpec.agentJobId(toolUseId: $0.toolUseId)) }.map {
+            JobSpec(resumeId: resumeId, label: String($0.label.prefix(JobSpec.labelLimit)), probe: nil, host: nil,
+                    total: nil, interval: 3600, stallMinutes: nil, wake: false,
+                    jobId: JobSpec.agentJobId(toolUseId: $0.toolUseId), agent: true)
+        }
+        let finish = mine.filter { !live.contains($0.spec.id) && $0.lastState != .done }.map(\.spec.id).sorted()
+        return (register, finish)
     }
 
     /// A session's jobs, in the order they were registered.
@@ -420,7 +460,7 @@ final class JobWatcher {
 
     /// One push to the phone when a job moves into `done` or `stalled`.
     private func notify(_ key: String, from previous: JobState?, to snap: JobSnapshot) {
-        guard let track = tracks[key], let session = session(track.spec.resumeId),
+        guard let track = tracks[key], !track.spec.isAgent, let session = session(track.spec.resumeId),
               Self.shouldPush(from: previous, to: snap.state), let text = Self.pushText(snap) else { return }
         RosterNotifier.post(kind: snap.state == .done ? .jobDone : .jobStalled,
                             sessionId: session.id.uuidString, resumeId: session.resumeId,
