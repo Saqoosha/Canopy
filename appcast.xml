@@ -6,6 +6,29 @@
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
         <item>
+            <title>3.40.0</title>
+            <pubDate>Tue, 15 Dec 2026 10:38:42 +0900</pubDate>
+            <link>https://github.com/Saqoosha/Canopy</link>
+            <sparkle:version>270</sparkle:version>
+            <sparkle:shortVersionString>3.40.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Features
+- Every sidebar section can now be folded: Open, grouped Open, and the closed-session sections (Yesterday, This Week, …). The folded state is remembered, and folded sections open while a search is running.
+
+### Bug Fixes
+- Another Mac's section in the sidebar now lists that Mac's stopped sessions too, not just the running ones. Clicking one resumes it on that Mac. Both Macs need this version.
+]]></description>
+            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy-3.40.0.dmg" length="15581479" type="application/octet-stream" sparkle:edSignature="PQfMdxwnhEzvtgkbo047dpbrOgpVFc+h/HtMlYFLBCnmusmlKw+LmsMjJCFgWvPfJPCCrqTavrmfEESb58zpAQ=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy270-269.delta" sparkle:deltaFrom="269" length="781134" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="3rnOCGFB0ZWKDaOG1SI0gBoZFMkwhZj1IYV50h1gWNEsWYByufBaEVKOorEitNsDgcdz81pKb6dhzSnUcY4cCQ=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy270-268.delta" sparkle:deltaFrom="268" length="967566" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="pb+JrPJy4v+rk4CzLrJJFbj1YTrarg6B7XZ+4D3ud0R7E8ENLXSzxloIyyBH/gayJ1OZcfgfNIDQQAvzHj9LBg=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy270-267.delta" sparkle:deltaFrom="267" length="951358" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="QnGbCfWMj9oOkPK+FqfPrk2DX45SfWTlTFzP7htxBuhYdlHpKRdsWcxfdA35XMra+S3ACBmDELMReAEn1FlbAQ=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy270-266.delta" sparkle:deltaFrom="266" length="1165502" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="gHJ+mHCmBWpD93xTeKhAdsycqMQRdxJh93cuMWOKIbIVDK/IOIp6ze6bqp7/LzWDM+bHOxSvHIq2/XYhuXwECw=="/>
+                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.40.0/Canopy270-265.delta" sparkle:deltaFrom="265" length="1189910" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="MAO1MHFuLgIYiOJAZgURwmhBfAWy4tf0B3M39fabrQJ8EwqUlt1zlj5x5dKo1lN+XBY3RWE8fZHdcJSq0G7JAQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>3.39.0</title>
             <pubDate>Mon, 14 Dec 2026 16:18:56 +0900</pubDate>
             <link>https://github.com/Saqoosha/Canopy</link>
@@ -46,33 +69,6 @@
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.1/Canopy268-265.delta" sparkle:deltaFrom="265" length="1111786" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Dh9VSqI47Txko00KnbLtU7zyud8I81oyXB/RSQzTyOzscTT7NGoqeLUl/XL561OPZRm3t/1zzVOA2CSW1RqWAg=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.1/Canopy268-264.delta" sparkle:deltaFrom="264" length="1154946" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="59+mpZjqz48NlmHaeIw9xlwY55xJhlp8wRUr1DCFy3wegiOGJLFihEyb+Hb9HNtVJJFI89NS2Bpli/juFqIYBw=="/>
                 <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.1/Canopy268-263.delta" sparkle:deltaFrom="263" length="1139614" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="f5OjehsPP84c9Uwmw3DMhEwJ3dA05wUzMThKHVsJScaNa8LavrxD6OSxvRzM7KgsTVFrhW5y1PZDev2kNOKlCA=="/>
-            </sparkle:deltas>
-        </item>
-        <item>
-            <title>3.38.0</title>
-            <pubDate>Sat, 12 Dec 2026 10:34:41 +0900</pubDate>
-            <link>https://github.com/Saqoosha/Canopy</link>
-            <sparkle:version>267</sparkle:version>
-            <sparkle:shortVersionString>3.38.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Features
-- A session can show several long jobs at once. Each job gets its own progress bar under the session's sidebar row, and the right edge shows the earliest finish time and the number of jobs. A stall in any job turns the row red and moves it to Needs you.
-- Jobs without a progress count: register one without a probe and it shows a striped bar with its running time, until it is marked done.
-
-### Changes
-- `canopyctl job watch` takes `--id` to name a job, so a session can watch up to 16. `--probe` is optional, `canopyctl job done` finishes a job without a count, and `canopyctl job clear --id` clears a single job.
-- The progress ring around the session dot is replaced by the bars.
-- The job summary on the sidebar row is in English: `4 jobs`, `stalled 12m`, `measuring`, `done`, `tmrw 2:10`, and `stalled at 680/1077` on the second line.
-- Claude is reminded to register each long job it starts, not only the first one in a session.
-]]></description>
-            <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy-3.38.0.dmg" length="16566139" type="application/octet-stream" sparkle:edSignature="hXjVK1nHrUPPzu2g9d48OTOzjSFMJ3HvFhFQeZTl6NJULotxMB1u2tpUFxqafHgxN6iSKH4/CAQumcBq/WGTAg=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-266.delta" sparkle:deltaFrom="266" length="1057918" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="2xiRSoUqTEQeQNrYyp7wZHthprEqPR6pI0MuvwBriQrpdp2ix6twGhiH4e4k8ROG//iqMMrdo1YJrQOY1p8RBA=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-265.delta" sparkle:deltaFrom="265" length="1104950" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="G5JUxbFLx8dqEswWCOHfd1KfWsiVemXiacfq/PCvFzgno/1ZcZPtFrZxJPdelKPIKWl2C24xnybPKY8m4yMxDg=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-264.delta" sparkle:deltaFrom="264" length="1147258" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="udSNFuAb+XbRSMadzMBHerOspkE8u5WYFVDSwwI/lzrC92IRkcE4jmj+V0+bdwHirKmo7fB54hKXYsCVwzJCCg=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-263.delta" sparkle:deltaFrom="263" length="1140154" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="UV7E7ZojnvBhLIidQBk7lNjAI2PeFlW+TwiApBsn0XzbNmTL0Gjbxi7Wu4c1aex4Bhvq8Yl45KAAOpN6b/qRDQ=="/>
-                <enclosure url="https://github.com/Saqoosha/Canopy/releases/download/v3.38.0/Canopy267-262.delta" sparkle:deltaFrom="262" length="1245082" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="URIU7XGmtFYVOVYKajJj4oZ5MmLgaRGK6kBDslyla/VbACkiR7gl3KMKp9ryqqOX8bvrvXn/Y/WbTTiHzClbCA=="/>
             </sparkle:deltas>
         </item>
         <item>
