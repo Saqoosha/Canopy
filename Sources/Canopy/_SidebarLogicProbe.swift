@@ -4381,8 +4381,49 @@ enum SidebarLogicProbe {
             record("remote rows: a stale but live row can still be attached",
                    SidebarRow.canOpen(sections[0].rows[0]))
             let dead = RemoteLiveSession(machineId: "M2", machineName: "studio", row: pane("b", live: false), stale: false)
-            record("remote rows: a non-live row cannot open",
-                   !SidebarRow.canOpen(.remoteLive(dead)))
+            record("remote rows: a non-live row can open (the attach resumes it)",
+                   SidebarRow.canOpen(.remoteLive(dead)))
+            // The reaper's stopped sessions ride in `dormant`, after the panes.
+            let reapedRow = { (id: String) in
+                ControlProtocol.SessionRow(wire: ["resumeId": id, "title": "R \(id)", "project": "P", "cwd": "/tmp",
+                                                  "state": "idle", "running": false, "clients": 0, "lastActiveAt": 1_500.0,
+                                                  "model": "", "messageCount": 0, "permissionMode": "default"])!
+            }
+            let dormant = RosterSnapshot.dormantRows([reapedRow("r1"), reapedRow("a")], openResumeIds: ["a"])
+            record("dormant rows: a reaped session open again is left out",
+                   dormant.map(\.resumeId) == ["r1"])
+            let many = (0..<(RosterSnapshot.dormantLimit + 5)).map { i in
+                ControlProtocol.SessionRow(wire: ["resumeId": "m\(i)", "lastActiveAt": Double(i)])!
+            }
+            let capped = RosterSnapshot.dormantRows(many, openResumeIds: [])
+            record("dormant rows: newest first, at most dormantLimit",
+                   capped.count == RosterSnapshot.dormantLimit && capped.first?.resumeId == "m\(many.count - 1)",
+                   "got \(capped.count), first \(capped.first?.resumeId ?? "nil")")
+            record("remote rows: a non-live row is resumed by the attach, a live one only joined",
+                   SessionStore.remoteLiveOpenRequest(pane("x", live: false)) == .resume
+                   && SessionStore.remoteLiveOpenRequest(pane("x", live: true)) == nil)
+            let dormantFrame = #"{"machineId":"M2","displayName":"studio","publishedAt":1,"sessionPct":0,"weeklyPct":0,"panes":[],"dormant":[{"sessionId":"d","resumeId":"d","paneIndex":-1,"title":"T","project":"P","state":"idle","stateSince":0,"contextPct":0,"model":"","messageCount":0,"live":false}]}"#
+            record("dormant rows: decoded from the wire, still not live",
+                   RemoteRosterWatcher.decodeFrame(Data(dormantFrame.utf8))?.dormant?.first?.live == false)
+            var folded = SidebarFold.setting("open", expanded: false, in: "M1")
+            folded = SidebarFold.setting("open", expanded: false, in: folded)
+            record("sidebar fold: folding adds the key once and keeps the others",
+                   folded == "M1\nopen" && !SidebarFold.isExpanded("open", collapsed: folded)
+                   && SidebarFold.isExpanded("open:x", collapsed: folded))
+            record("sidebar fold: unfolding removes only that key",
+                   SidebarFold.setting("open", expanded: true, in: folded) == "M1")
+            record("dormant rows: keyed by the CLI id, not live, no pane",
+                   dormant.first.map { $0.sessionId == "r1" && !$0.live && $0.paneIndex == -1 && $0.stateSince == 1_500 } == true)
+            var withDormant = fresh
+            withDormant.dormant = dormant
+            let dormantSections = SessionStore.remoteLiveSections(
+                rosters: ["M2": withDormant], machineIds: ["M2"], attached: ["M2:b"], now: now)
+            record("remote rows: dormant rows follow the panes",
+                   dormantSections[0].rows.map(\.id) == ["remote:M2:a", "remote:M2:r1"])
+            let dormantAttached = SessionStore.remoteLiveSections(
+                rosters: ["M2": withDormant], machineIds: ["M2"], attached: ["M2:r1"], now: now)
+            record("remote rows: a dormant row already open here is dropped and counted",
+                   !dormantAttached[0].rows.map(\.id).contains("remote:M2:r1") && dormantAttached[0].attachedCount == 1)
             record("remote rows: the row is not in the Open block",
                    !SidebarRow.remoteLive(dead).isOpen)
             record("remote rows: activity comes from the wire state",

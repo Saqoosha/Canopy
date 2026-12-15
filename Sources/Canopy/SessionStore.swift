@@ -307,7 +307,7 @@ final class SessionStore {
             }
             let stale = RemoteRosterWatcher.isStale(snapshot, now: now)
             var attachedCount = 0
-            let rows = snapshot.panes.compactMap { pane -> SidebarRow? in
+            let rows = (snapshot.panes + (snapshot.dormant ?? [])).compactMap { pane -> SidebarRow? in
                 let live = RemoteLiveSession(machineId: id, machineName: snapshot.displayName, row: pane, stale: stale)
                 let hidden = attached.contains("\(id):\(live.sessionId)") || attached.contains("\(id):\(pane.sessionId)")
                 if hidden { attachedCount += 1 }
@@ -433,7 +433,13 @@ final class SessionStore {
             return
         }
         attachMirrorPane(machineId: remote.machineId, machineName: remote.machineName, resumeId: remote.sessionId,
-                         title: remote.row.title, project: remote.row.project, open: nil, target: target)
+                         title: remote.row.title, project: remote.row.project,
+                         open: Self.remoteLiveOpenRequest(remote.row), target: target)
+    }
+
+    /// A row with no process over there (`live` false) is resumed by the attach; a running one is only joined.
+    static func remoteLiveOpenRequest(_ row: RosterSnapshot.Pane) -> MirrorOpenRequest? {
+        row.live ? nil : .resume
     }
 
     /// Another Mac's closed session, resumed over there with no pane on its
