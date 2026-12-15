@@ -121,9 +121,15 @@ final class RosterPublisher {
     /// Weak so quitting still deallocates the publisher.
     private(set) static weak var current: RosterPublisher?
 
-    init(store: SessionStore, settings: CanopySettings) {
+    /// The daemon's `ReapedSessions` rows, published as `dormant`. Nil in a GUI
+    /// publisher, which holds no reaper. Read inside `snapshot()`, so a change re-publishes.
+    private let reaped: (() -> [ControlProtocol.SessionRow])?
+
+    init(store: SessionStore, settings: CanopySettings,
+         reaped: (() -> [ControlProtocol.SessionRow])? = nil) {
         self.store = store
         self.settings = settings
+        self.reaped = reaped
     }
 
     func start() {
@@ -608,7 +614,8 @@ final class RosterPublisher {
             sessionPct: limits.sessionPct,
             weeklyPct: limits.weeklyPct,
             panes: rows,  // already in the sidebar's Open-block order
-            hasSessionWindow: !limits.hasNoSessionWindow)
+            hasSessionWindow: !limits.hasNoSessionWindow,
+            dormant: reaped.map { RosterSnapshot.dormantRows($0(), openResumeIds: Set(store.openSessions.map(\.resumeId))) })
     }
 
     private func publish() {

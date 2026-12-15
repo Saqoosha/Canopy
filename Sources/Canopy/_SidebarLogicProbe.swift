@@ -4381,8 +4381,29 @@ enum SidebarLogicProbe {
             record("remote rows: a stale but live row can still be attached",
                    SidebarRow.canOpen(sections[0].rows[0]))
             let dead = RemoteLiveSession(machineId: "M2", machineName: "studio", row: pane("b", live: false), stale: false)
-            record("remote rows: a non-live row cannot open",
-                   !SidebarRow.canOpen(.remoteLive(dead)))
+            record("remote rows: a non-live row can open (the attach resumes it)",
+                   SidebarRow.canOpen(.remoteLive(dead)))
+            // The reaper's stopped sessions ride in `dormant`, after the panes.
+            let reapedRow = { (id: String) in
+                ControlProtocol.SessionRow(wire: ["resumeId": id, "title": "R \(id)", "project": "P", "cwd": "/tmp",
+                                                  "state": "idle", "running": false, "clients": 0, "lastActiveAt": 1_500.0,
+                                                  "model": "", "messageCount": 0, "permissionMode": "default"])!
+            }
+            let dormant = RosterSnapshot.dormantRows([reapedRow("r1"), reapedRow("a")], openResumeIds: ["a"])
+            record("dormant rows: a reaped session open again is left out",
+                   dormant.map(\.resumeId) == ["r1"])
+            record("dormant rows: keyed by the CLI id, not live, no pane",
+                   dormant.first.map { $0.sessionId == "r1" && !$0.live && $0.paneIndex == -1 && $0.stateSince == 1_500 } == true)
+            var withDormant = fresh
+            withDormant.dormant = dormant
+            let dormantSections = SessionStore.remoteLiveSections(
+                rosters: ["M2": withDormant], machineIds: ["M2"], attached: ["M2:b"], now: now)
+            record("remote rows: dormant rows follow the panes",
+                   dormantSections[0].rows.map(\.id) == ["remote:M2:a", "remote:M2:r1"])
+            let dormantAttached = SessionStore.remoteLiveSections(
+                rosters: ["M2": withDormant], machineIds: ["M2"], attached: ["M2:r1"], now: now)
+            record("remote rows: a dormant row already open here is dropped and counted",
+                   !dormantAttached[0].rows.map(\.id).contains("remote:M2:r1") && dormantAttached[0].attachedCount == 1)
             record("remote rows: the row is not in the Open block",
                    !SidebarRow.remoteLive(dead).isOpen)
             record("remote rows: activity comes from the wire state",

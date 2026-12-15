@@ -259,17 +259,15 @@ enum SidebarRow: Identifiable, Hashable {
     /// decide instead of inheriting "yes" — the shape `rowMenu` already uses
     /// for renaming. `.closedLocal` answers no when its directory is gone
     /// (`ShimProcess.start` refuses a missing spawn cwd). `.remoteLive`
-    /// answers no when `live` is false; a stale-but-live row stays openable
-    /// so the user can still attach (the home Mac may have drifted, but the
-    /// session may still be running).
+    /// always answers yes: a row with `live` false is resumed by the attach,
+    /// and a stale row may still be running.
     ///
     /// Static and pure so the probe reaches it; `SessionEntry.canOpen` is
     /// measured once by `loadAllSessions`, never per render.
     static func canOpen(_ row: SidebarRow) -> Bool {
         switch row {
         case .closedLocal(let entry): entry.canOpen
-        case .remoteLive(let r): r.row.live
-        case .open, .closedCloud, .launcher: true
+        case .open, .closedCloud, .launcher, .remoteLive: true
         }
     }
 

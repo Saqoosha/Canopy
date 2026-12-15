@@ -28,6 +28,8 @@ struct Sidebar: View {
     /// UI state, so plain `@AppStorage`; an id that stops being listed just
     /// sits here unused.
     @AppStorage("canopy.sidebar.collapsedRemoteMachines") private var collapsedRemoteMachines = ""
+    /// This Mac's folded sections, one key per line: `open`, `open:<group>`, `closed:<title>`.
+    @AppStorage("canopy.sidebar.collapsedSections") private var collapsedSections = ""
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -72,7 +74,7 @@ struct Sidebar: View {
                         // No .onMove: `moveOpenRows` takes offsets into the
                         // whole Open block, and a drag here would also fight
                         // the grouping that put the row where it is.
-                        Section {
+                        Section(isExpanded: localSectionExpanded("open:\(group.title)")) {
                             ForEach(section.rows, id: \.id) { row in
                                 rowView(row)
                             }
@@ -80,13 +82,15 @@ struct Sidebar: View {
                             Text("\(group.title) \(section.rows.count)")
                         }
                     } else {
-                        Section("Open") {
+                        Section(isExpanded: localSectionExpanded("open")) {
                             ForEach(section.rows, id: \.id) { row in
                                 rowView(row)
                             }
                             .onMove { from, to in
                                 store.moveOpenRows(fromOffsets: from, toOffset: to)
                             }
+                        } header: {
+                            Text("Open")
                         }
                     }
                 }
@@ -112,10 +116,12 @@ struct Sidebar: View {
                     }
                 }
                 ForEach(closedSections, id: \.title) { section in
-                    Section(section.title) {
+                    Section(isExpanded: localSectionExpanded("closed:\(section.title)")) {
                         ForEach(section.rows, id: \.id) { row in
                             rowView(row)
                         }
+                    } header: {
+                        Text(section.title)
                     }
                 }
                 if counted.overflow > 0 {
@@ -430,12 +436,23 @@ struct Sidebar: View {
     }
 
     private func remoteSectionExpanded(_ machineId: String) -> Binding<Bool> {
+        Self.expanded(machineId, in: $collapsedRemoteMachines)
+    }
+
+    /// A folded section opens while searching, so a match is never hidden in it.
+    private func localSectionExpanded(_ key: String) -> Binding<Bool> {
+        let stored = Self.expanded(key, in: $collapsedSections)
+        return Binding(get: { store.isSearching || stored.wrappedValue }, set: { stored.wrappedValue = $0 })
+    }
+
+    /// Expanded unless `key` is a line of `collapsed`.
+    private static func expanded(_ key: String, in collapsed: Binding<String>) -> Binding<Bool> {
         Binding(
-            get: { !collapsedRemoteMachines.split(separator: "\n").contains(Substring(machineId)) },
+            get: { !collapsed.wrappedValue.split(separator: "\n").contains(Substring(key)) },
             set: { expanded in
-                var ids = collapsedRemoteMachines.split(separator: "\n").map(String.init).filter { $0 != machineId }
-                if !expanded { ids.append(machineId) }
-                collapsedRemoteMachines = ids.joined(separator: "\n")
+                var keys = collapsed.wrappedValue.split(separator: "\n").map(String.init).filter { $0 != key }
+                if !expanded { keys.append(key) }
+                collapsed.wrappedValue = keys.joined(separator: "\n")
             }
         )
     }
@@ -584,9 +601,9 @@ struct Sidebar: View {
     /// Whether clicking a row can actually produce a session.
     ///
     /// A closed local row answers no when its directory is gone and no checkout
-    /// can take it (`SessionEntry.canOpen`). A remote
-    /// live row answers no when the home Mac reported `live: false`. Stale
-    /// does not block the click — see `SidebarRow.canOpen`.
+    /// can take it (`SessionEntry.canOpen`). A remote row always can: one
+    /// with no process over there is resumed by the attach. Stale does not
+    /// block the click either — see `SidebarRow.canOpen`.
     private func canOpen(_ row: SidebarRow) -> Bool {
         SidebarRow.canOpen(row)
     }
@@ -602,9 +619,6 @@ struct Sidebar: View {
     /// a help string explaining the dim.
     private func disabledReason(for row: SidebarRow) -> String {
         if case .remoteLive(let r) = row {
-            if !r.row.live {
-                return "Not running on \(r.machineName)"
-            }
             if r.stale {
                 return "\(r.machineName) has not published for a while; its sessions may have changed"
             }

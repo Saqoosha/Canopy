@@ -103,6 +103,22 @@ struct RosterSnapshot: Codable, Equatable {
     /// 0%. Optional and newer than `sessionPct`, which stays required on
     /// the wire: a phone that predates this field still decodes the roster.
     var hasSessionWindow: Bool? = nil
+    /// Sessions the daemon's reaper stopped (`ReapedSessions`). They keep an Open
+    /// row on this Mac but have no process, so `panes` leaves them out; another
+    /// Mac lists them and resumes one on click. Absent from an older publisher;
+    /// the phone does not read it.
+    var dormant: [Pane]? = nil
+
+    /// `reaped` as roster rows, minus any session that is open again. Keyed by
+    /// the CLI id, since a stopped session has no process id; `paneIndex` is -1
+    /// because none has a pane.
+    static func dormantRows(_ reaped: [ControlProtocol.SessionRow], openResumeIds: Set<String>) -> [Pane] {
+        reaped.filter { !openResumeIds.contains($0.resumeId) }.map { row in
+            Pane(sessionId: row.resumeId, resumeId: row.resumeId, paneIndex: -1, title: row.title,
+                 project: row.project, state: wireState(for: .idle), stateSince: Int(row.lastActiveAt),
+                 contextPct: 0, model: row.model, messageCount: 0, live: false)
+        }
+    }
 
     /// The wire name for an activity state.
     ///

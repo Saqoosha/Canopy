@@ -292,7 +292,8 @@ final class DaemonDelegate {
 
         // The phone's view of this Mac: the sessions live here now, so the roster does too.
         if RosterPublisher.relayAllowedInProcess {
-            let publisher = RosterPublisher(store: store, settings: CanopySettings.shared)
+            let publisher = RosterPublisher(store: store, settings: CanopySettings.shared,
+                                            reaped: { ReapedSessions.shared.rows })
             rosterPublisher = publisher
             publisher.start()
             RosterRouting.install(on: publisher, store: store)
