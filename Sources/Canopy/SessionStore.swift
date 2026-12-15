@@ -432,10 +432,14 @@ final class SessionStore {
             logger.notice("openRemoteLive: refused before attach for \(remote.machineId, privacy: .public)")
             return
         }
-        // A session with no process over there (stopped by its reaper) is resumed by the attach.
         attachMirrorPane(machineId: remote.machineId, machineName: remote.machineName, resumeId: remote.sessionId,
                          title: remote.row.title, project: remote.row.project,
-                         open: remote.row.live ? nil : .resume, target: target)
+                         open: Self.remoteLiveOpenRequest(remote.row), target: target)
+    }
+
+    /// A row with no process over there (`live` false) is resumed by the attach; a running one is only joined.
+    static func remoteLiveOpenRequest(_ row: RosterSnapshot.Pane) -> MirrorOpenRequest? {
+        row.live ? nil : .resume
     }
 
     /// Another Mac's closed session, resumed over there with no pane on its

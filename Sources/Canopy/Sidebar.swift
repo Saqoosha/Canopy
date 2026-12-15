@@ -439,21 +439,18 @@ struct Sidebar: View {
         Self.expanded(machineId, in: $collapsedRemoteMachines)
     }
 
-    /// A folded section opens while searching, so a match is never hidden in it.
+    /// A folded section opens while searching, so a match is never hidden in it;
+    /// a toggle then changes nothing, or the section would fold when the search ends.
     private func localSectionExpanded(_ key: String) -> Binding<Bool> {
         let stored = Self.expanded(key, in: $collapsedSections)
-        return Binding(get: { store.isSearching || stored.wrappedValue }, set: { stored.wrappedValue = $0 })
+        return Binding(get: { store.isSearching || stored.wrappedValue },
+                       set: { if !store.isSearching { stored.wrappedValue = $0 } })
     }
 
-    /// Expanded unless `key` is a line of `collapsed`.
     private static func expanded(_ key: String, in collapsed: Binding<String>) -> Binding<Bool> {
         Binding(
-            get: { !collapsed.wrappedValue.split(separator: "\n").contains(Substring(key)) },
-            set: { expanded in
-                var keys = collapsed.wrappedValue.split(separator: "\n").map(String.init).filter { $0 != key }
-                if !expanded { keys.append(key) }
-                collapsed.wrappedValue = keys.joined(separator: "\n")
-            }
+            get: { SidebarFold.isExpanded(key, collapsed: collapsed.wrappedValue) },
+            set: { collapsed.wrappedValue = SidebarFold.setting(key, expanded: $0, in: collapsed.wrappedValue) }
         )
     }
 
@@ -1432,3 +1429,16 @@ enum DateGroup: String, Comparable, CaseIterable {
     }
 }
 
+
+/// Folded sidebar sections, stored as one key per line.
+enum SidebarFold {
+    static func isExpanded(_ key: String, collapsed: String) -> Bool {
+        !collapsed.split(separator: "\n").contains(Substring(key))
+    }
+
+    static func setting(_ key: String, expanded: Bool, in collapsed: String) -> String {
+        var keys = collapsed.split(separator: "\n").map(String.init).filter { $0 != key }
+        if !expanded { keys.append(key) }
+        return keys.joined(separator: "\n")
+    }
+}
