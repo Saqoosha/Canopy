@@ -107,10 +107,9 @@ struct Sidebar: View {
                         ForEach(section.rows, id: \.id) { row in
                             rowView(row)
                         }
-                        // Live rows only. That Mac's closed sessions and recent
-                        // folders are offered by the launcher's location chip:
-                        // up to 20 rows per Mac here pushed this Mac's own
-                        // Recents off the screen.
+                        // That Mac's Open rows only, stopped ones included (capped by
+                        // `RosterSnapshot.dormantLimit`). Its closed sessions and recent
+                        // folders are offered by the launcher's location chip.
                     } header: {
                         Text(section.title)
                     }
@@ -1429,8 +1428,7 @@ enum DateGroup: String, Comparable, CaseIterable {
     }
 }
 
-
-/// Folded sidebar sections, stored as one key per line.
+/// Folded sidebar sections: each key stored, one per line, is a folded section.
 enum SidebarFold {
     static func isExpanded(_ key: String, collapsed: String) -> Bool {
         !collapsed.split(separator: "\n").contains(Substring(key))

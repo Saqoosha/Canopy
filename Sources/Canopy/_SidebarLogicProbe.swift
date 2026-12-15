@@ -4389,8 +4389,8 @@ enum SidebarLogicProbe {
                                                   "state": "idle", "running": false, "clients": 0, "lastActiveAt": 1_500.0,
                                                   "model": "", "messageCount": 0, "permissionMode": "default"])!
             }
-            let dormant = RosterSnapshot.dormantRows([reapedRow("r1"), reapedRow("a")], openResumeIds: ["A"])
-            record("dormant rows: a reaped session open again is left out, whatever the id's case",
+            let dormant = RosterSnapshot.dormantRows([reapedRow("r1"), reapedRow("a")], openResumeIds: ["a"])
+            record("dormant rows: a reaped session open again is left out",
                    dormant.map(\.resumeId) == ["r1"])
             let many = (0..<(RosterSnapshot.dormantLimit + 5)).map { i in
                 ControlProtocol.SessionRow(wire: ["resumeId": "m\(i)", "lastActiveAt": Double(i)])!

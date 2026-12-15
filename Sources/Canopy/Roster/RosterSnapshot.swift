@@ -116,9 +116,8 @@ struct RosterSnapshot: Codable, Equatable {
     /// session that is open again. Keyed by the CLI id, since a stopped session has
     /// no process id; `paneIndex` is -1 because none has a pane.
     static func dormantRows(_ reaped: [ControlProtocol.SessionRow], openResumeIds: Set<String>) -> [Pane] {
-        let open = Set(openResumeIds.map { $0.lowercased() })
-        return reaped.filter { !open.contains($0.resumeId.lowercased()) }
-            .sorted { $0.lastActiveAt > $1.lastActiveAt }
+        reaped.filter { !openResumeIds.contains($0.resumeId) }
+            .sorted { ($0.lastActiveAt, $0.resumeId) > ($1.lastActiveAt, $1.resumeId) }
             .prefix(dormantLimit).map { row in
             Pane(sessionId: row.resumeId, resumeId: row.resumeId, paneIndex: -1, title: row.title,
                  project: row.project, state: wireState(for: .idle), stateSince: Int(row.lastActiveAt),
