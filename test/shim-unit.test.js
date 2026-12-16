@@ -850,15 +850,6 @@ describe("ExtensionContext", () => {
     );
   });
 
-  // Both directions, because only the negative half pins the scoping — see
-  // Memento.update for why the gate is globalState's alone.
-  it("forces the CC auth gate on globalState only", () => {
-    ctx.globalState.update("experimentGates", { some_gate: false });
-    assert.equal(ctx.globalState.get("experimentGates").tengu_vscode_cc_auth, true);
-
-    ctx.workspaceState.update("experimentGates", { some_gate: false });
-    assert.deepEqual(ctx.workspaceState.get("experimentGates"), { some_gate: false });
-  });
 });
 
 // ===========================================================================
@@ -1439,6 +1430,13 @@ describe("window webview bridge", () => {
     assert.equal(await webview.postMessage({ type: "frame-probe" }), false);
     assert.equal(stdout.length, before);
     assert.equal(await webview.postMessage({ type: "hello" }), true);
+  });
+
+  it("offers the terminal shell-execution events CC 2.1.348 subscribes to on a gates update", () => {
+    for (const name of ["onDidStartTerminalShellExecution", "onDidEndTerminalShellExecution", "onDidCloseTerminal"]) {
+      const d = win[name](() => {});
+      assert.equal(typeof d.dispose, "function", name);
+    }
   });
 
   it("reports a focused, active window state, which CC 2.1.332 destructures on every init", () => {

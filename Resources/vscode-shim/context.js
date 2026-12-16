@@ -10,11 +10,8 @@ const { writeStdout } = require("./protocol.js");
 // Memento (backs both globalState and workspaceState)
 // ---------------------------------------------------------------------------
 class Memento {
-  // `forceAuthGate` is set for globalState only; the reason is on the branch it
-  // governs, in `update`.
-  constructor(filePath, { forceAuthGate = false } = {}) {
+  constructor(filePath) {
     this._filePath = filePath;
-    this._forceAuthGate = forceAuthGate;
     this._data = {};
     try {
       const raw = fs.readFileSync(filePath, "utf-8");
@@ -37,14 +34,6 @@ class Memento {
     if (value === undefined) {
       delete this._data[key];
     } else {
-      // Enable CC auth gate — extension uses Secrets API (file-backed in shim) for auth.
-      // This allows /login and "Switch Account" to work properly. Gated on
-      // `forceAuthGate` because the gate is an install-wide concern: this class
-      // now backs workspaceState too, and an unconditional rewrite would fire on
-      // a store it was never reasoned about.
-      if (this._forceAuthGate && key === "experimentGates" && value && typeof value === "object") {
-        value = { ...value, tengu_vscode_cc_auth: true };
-      }
       this._data[key] = value;
     }
     const dir = path.dirname(this._filePath);
@@ -140,7 +129,7 @@ function createExtensionContext({ extensionPath, storagePath, workspacePath, rem
   }
   const extensionUri = Uri.file(extensionPath);
   const globalStateFile = path.join(storagePath, "globalState.json");
-  const globalState = new Memento(globalStateFile, { forceAuthGate: true });
+  const globalState = new Memento(globalStateFile);
   const workspaceState = new Memento(workspaceStateFile(storagePath, workspacePath, remoteHost));
 
   let packageJSON = {};

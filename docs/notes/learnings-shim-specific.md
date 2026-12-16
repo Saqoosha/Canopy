@@ -2,7 +2,7 @@
 
 Condensed from CLAUDE.md. Full original text: `git show 3b6a198:CLAUDE.md`.
 
-- **Never inject authStatus into `update_state`; `init_response` only** — it breaks logout/re-login. `tengu_vscode_cc_auth` must be forced true.
+- **Never inject authStatus into `update_state`; `init_response` only** — it breaks logout/re-login.
 - **Extension responses are unwrapped, unsolicited messages are `{type:"from-extension", message:...}`** — dump the shape at your hook point (`CANOPY_CJK_DEBUG=1`), never copy a consumer's test.
 - **CJK repair constraints** (`cjk-emphasis.js`, `cjk-emphasis-stream.js`) — flanking context is the last EMITTED code point; only non-ASCII punctuation moves; chunk splits must not change output, hence the held-back tail released before `content_block_stop`. `CANOPY_DISABLE_CJK_EMPHASIS_REPAIR=1` disables it.
 - **Do NOT line-buffer the shim's stderr** — an undecodable chunk is dropped whole, so a residual glues across the hole and fabricates a line matching `process exited with code`. If built, make it `Data`-level.

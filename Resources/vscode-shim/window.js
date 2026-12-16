@@ -690,6 +690,10 @@ function createWindow() {
     onDidChangeActiveTerminal: noopEvent,
     onDidOpenTerminal: noopEvent,
     onDidCloseTerminal: noopEvent,
+    // CC 2.1.348 subscribes to both when the terminal-tracking gate is on; a missing
+    // one throws a TypeError out of every experiment-gates update.
+    onDidStartTerminalShellExecution: noopEvent,
+    onDidEndTerminalShellExecution: noopEvent,
     onDidChangeWindowState: noopEvent,
     onDidChangeActiveColorTheme: noopEvent,
     onDidChangeTextEditorOptions: noopEvent,
