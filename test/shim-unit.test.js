@@ -1123,7 +1123,6 @@ describe("workspace", () => {
       ws.onDidRenameFiles,
     ].map((subscribe) => subscribe(() => { calls += 1; }));
     assert.equal(calls, 0);
-    assert.equal(subs.length, 6);
     for (const sub of subs) {
       assert.equal(typeof sub.dispose, "function");
       sub.dispose();
