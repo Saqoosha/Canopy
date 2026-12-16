@@ -1110,6 +1110,26 @@ describe("workspace", () => {
     assert.deepEqual(ws.notebookDocuments, []);
   });
 
+  // CC 2.1.348's Review Session Changes setup pushes these from activate.
+  // Calling a missing one throws a TypeError and the shim exits.
+  it("subscribes the way 2.1.348 Review Session Changes does", () => {
+    let calls = 0;
+    const subs = [
+      ws.onDidOpenTextDocument,
+      ws.onDidSaveTextDocument,
+      ws.onDidSaveNotebookDocument,
+      ws.onDidCreateFiles,
+      ws.onDidDeleteFiles,
+      ws.onDidRenameFiles,
+    ].map((subscribe) => subscribe(() => { calls += 1; }));
+    assert.equal(calls, 0);
+    assert.equal(subs.length, 6);
+    for (const sub of subs) {
+      assert.equal(typeof sub.dispose, "function");
+      sub.dispose();
+    }
+  });
+
   it("registerFileSystemProvider returns Disposable", () => {
     const d = ws.registerFileSystemProvider("scheme", {});
     assert.equal(typeof d.dispose, "function");

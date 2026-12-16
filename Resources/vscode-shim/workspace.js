@@ -665,6 +665,8 @@ function createWorkspace({ cwd, settingsPath, extensionPackageJson, canopySettin
     onWillSaveTextDocument: noopEvent,
     // Subscribed at activation (CC 2.1.339); missing, activation threw a TypeError.
     onDidChangeNotebookDocument: noopEvent,
+    // Subscribed at activation with the file events (CC 2.1.348); missing, activation threw a TypeError.
+    onDidSaveNotebookDocument: noopEvent,
     onDidCreateFiles: noopEvent,
     onDidDeleteFiles: noopEvent,
     onDidRenameFiles: noopEvent,
