@@ -5688,13 +5688,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
     // MARK: - Auth State Cache
 
-    /// Intercept messages to inject authStatus from Keychain and override permission/experiment settings.
+    /// Intercept messages to inject authStatus from Keychain and override permission settings.
     private func patchAuthIfNeeded(_ message: [String: Any]) -> [String: Any] {
         guard message["type"] as? String == "from-extension",
               var nested = message["message"] as? [String: Any]
         else { return message }
 
-        // Patch update_state: override permission/experiment settings. authStatus
+        // Patch update_state: override permission settings. authStatus
         // is the extension's to control here, and injecting keychain auth
         // prevents /login and "Switch Account" from reaching the login screen —
         // so the shipping path never does. The spike branch below is the one
@@ -5707,9 +5707,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             state["initialPermissionMode"] = permissionMode.rawValue
             state["allowDangerouslySkipPermissions"] = CanopySettings.shared.allowDangerouslySkipPermissions
             state["isOnboardingDismissed"] = true
-            var gates = (state["experimentGates"] as? [String: Any]) ?? [:]
-            gates["tengu_vscode_cc_auth"] = true
-            state["experimentGates"] = gates
 
             // SPIKE ONLY. A remote shim cannot read a keychain over SSH, so the
             // extension omits authStatus from every update_state and the
@@ -5757,9 +5754,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             state["initialPermissionMode"] = permissionMode.rawValue
             state["allowDangerouslySkipPermissions"] = CanopySettings.shared.allowDangerouslySkipPermissions
             state["isOnboardingDismissed"] = true
-            var gates = (state["experimentGates"] as? [String: Any]) ?? [:]
-            gates["tengu_vscode_cc_auth"] = true
-            state["experimentGates"] = gates
             logger.info("Patched init_response: initialPermissionMode=\(self.permissionMode.rawValue, privacy: .public) allowSkip=true")
             response["state"] = state
             nested["response"] = response
