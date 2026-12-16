@@ -163,6 +163,14 @@ final class OpenSession: Identifiable, Hashable {
     /// default login — same meaning as everywhere else a `ClaudeAccount?`
     /// appears.
     var claudeAccount: ClaudeAccount?
+    /// The transcript id to resume as a copy (`--fork-session`) on the next
+    /// shim, set by `SessionStore.switchAccount`. CLI 2.1.340+ refuses to
+    /// resume a transcript on a login other than the one it began with ("this
+    /// session can't continue on your current sign-in"), and every message
+    /// sent after a plain resume fails. `ShimProcess.backfillResumeId` clears
+    /// it once the CLI reports the copy's id.
+    var forkResumeOnAccountSwitch: String?
+
     /// Set when this session was started on another login because the
     /// preferred one was out of quota; `AccountLimitBanner` says so.
     var accountAutoSwitch: AccountAutoSwitch?

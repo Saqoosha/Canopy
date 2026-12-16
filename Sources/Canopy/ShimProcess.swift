@@ -3418,6 +3418,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             env["CLAUDE_CONFIG_DIR"] = account.configDir
             logger.notice("Claude account: \(account.name, privacy: .public)")
         }
+        // Why: `OpenSession.forkResumeOnAccountSwitch`. Only when this shim resumes that id.
+        if let fork = boundSession?.forkResumeOnAccountSwitch, fork == resumeSessionId, resumeIdIsExistingTranscript {
+            env["CANOPY_FORK_RESUME"] = fork
+            logger.notice("Resuming \(fork, privacy: .public) as a copy on the new login")
+        }
 
         // Custom API Provider: inject env vars before CLI starts.
         // These are read by the Claude CLI directly (ANTHROPIC_BASE_URL,
@@ -4342,6 +4347,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
+        // The copy has its own id now; the next shim resumes it plainly.
+        if session.forkResumeOnAccountSwitch == stale { session.forkResumeOnAccountSwitch = nil }
         // The id the CLI just reported names a transcript it is writing, so the
         // flag's documented meaning becomes true here. Written immediately
         // beside the id it qualifies: leaving it false is how the field starts
