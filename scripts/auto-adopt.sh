@@ -306,7 +306,7 @@ are extension-specific and are the HIGHEST priority for Canopy.
      → ShimProcess.swift CLI bridge, Resources/ssh-claude-wrapper.sh if the
      args the wrapper strips/forwards changed
    - New auth / permission / hooks behavior → auth patching in
-     ShimProcess.swift (init_response / update_state handlers, isOnboardingDismissed, experimentGates)
+     ShimProcess.swift (init_response / update_state handlers, isOnboardingDismissed)
    - New launcher/settings options surfaced by the extension → LauncherView.swift
      and CanopySettings.swift
    - Theme / CSS variable changes → Sources/Canopy/theme-light.css
