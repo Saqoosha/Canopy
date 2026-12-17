@@ -324,6 +324,20 @@ Carry Claude Code's cross-session messages (`SendMessage`) between paired Macs
   (must be in this Mac's `canopy.mirrorPeers`, or the reply could not go back;
   not an authentication check), `fromMachineName`. Result `ok`.
 
+### `get_usage`
+
+Read-only, no params. The account usage the daemon's sessions last heard
+(`SharedRateLimitData`); it never calls `/api/oauth/usage`, whose budget is per
+account. Result `accounts`: this Mac's account first (`local: true`), then each
+other account an open session uses. Each row: `account` (email or host),
+`weeklyPct`, `hasSessionWindow`, and when known `sessionPct` (absent when
+`hasSessionWindow` is false), `sessionResetsAt`, `weeklyResetsAt`, `updatedAt`
+(epoch seconds), `modelScoped` (`name`, `pct`, `resetsAt`). No `updatedAt`
+means no session has heard numbers yet, so the percentages are placeholders.
+`canopyctl usage --line` prints one line per account in local time. The
+canopy-bridge hook reads it at most every 2 minutes and tells the model when
+this Mac's account crosses 80, 90 or 95%.
+
 ### `pending_requests`
 
 Read-only. Lists what a session is waiting on a human for, so an agent can

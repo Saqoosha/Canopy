@@ -68,6 +68,12 @@ final class ControlSession {
         case "restart_session": restartSession(request)
         case "switch_account": switchAccount(request)
         case "list_accounts": listAccounts(request)
+        case "get_usage":
+            // What the sessions last heard; never a fetch, the endpoint's budget is per account.
+            let shared = SharedRateLimitData.shared
+            let rows = [shared.local.usageWire(email: ClaudeAccountInfo.current()?.email)]
+                + shared.others.map { $0.usageWire(email: nil) }
+            reply(request, ["accounts": rows])
         case "show_session": showSession(request)
         case "move_session": moveSession(request)
         case "job_watch": jobWatch(request)

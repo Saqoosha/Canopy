@@ -169,6 +169,14 @@ def main(argv):
         "SendMessage takes",
     )
 
+    usage_p = sub.add_parser(
+        "usage",
+        help="get_usage: account usage (5h, weekly) as the sessions last heard it; never calls the API",
+    )
+    usage_p.add_argument(
+        "--line", action="store_true", help="one line per account with local reset times"
+    )
+
     history_p = sub.add_parser(
         "history", help="history: the last turns, pane and phone ones included"
     )
@@ -230,6 +238,9 @@ def main(argv):
         # A listen loop retries this with its cursor; a daemon restart lands here.
         return 4 if args.cmd == "listen" else 1
     body = result["result"] if isinstance(result.get("result"), dict) else result
+    if args.cmd == "usage" and args.line and "error" not in result:
+        print_usage_lines(body.get("accounts", []))
+        return 0
     if getattr(args, "table", False) and "error" not in result:
         print_session_table(body.get("sessions", []))
         return 0
@@ -315,6 +326,31 @@ def as_seconds(value):
         return float(value) if value and "." in value else int(value)
     except (TypeError, ValueError):
         return value
+
+
+def print_usage_lines(accounts):
+    """account: 5h N% · resets HH:MM, weekly N% · resets MM-DD HH:MM, (updated HH:MM)"""
+    import datetime
+
+    def when(seconds, with_day):
+        fmt = "%m-%d %H:%M" if with_day else "%H:%M"
+        return datetime.datetime.fromtimestamp(seconds).strftime(fmt)
+
+    for row in accounts:
+        windows = []
+        if "sessionPct" in row:
+            windows.append(("5h", row["sessionPct"], row.get("sessionResetsAt"), False))
+        windows.append(("weekly", row.get("weeklyPct", 0), row.get("weeklyResetsAt"), True))
+        for scoped in row.get("modelScoped", []):
+            windows.append((scoped.get("name", "?"), scoped.get("pct", 0), scoped.get("resetsAt"), True))
+        parts = [
+            f"{name} {pct}%" + (f" · resets {when(at, day)}" if at else "")
+            for name, pct, at, day in windows
+        ]
+        updated = row.get("updatedAt")
+        suffix = f" (updated {when(updated, False)})" if updated else " (no numbers yet)"
+        name = row.get("account") or ("this Mac" if row.get("local") else "?")
+        print(f"{name}: " + ", ".join(parts) + suffix)
 
 
 def print_session_table(sessions):
@@ -439,6 +475,8 @@ def build(args):
         return "move_session", {"sessionId": args.session_id, "path": args.path}
     if args.cmd == "peers":
         return "remote_peers", {}
+    if args.cmd == "usage":
+        return "get_usage", {}
     params = session_params(args)
     if args.cmd == "history":
         if args.limit is not None:
