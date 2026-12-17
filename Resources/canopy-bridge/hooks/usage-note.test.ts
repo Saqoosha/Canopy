@@ -4,7 +4,7 @@ import { USAGE_CHECK_EVERY_MS } from './register.ts'
 // Stands for the engine: a store, a clock the test moves, and a daemon whose usage the test sets.
 function engine(on) {
   const clock = { now: 1_800_000_000_000 }
-  const daemon = { accounts: [] as unknown[], exitCode: 0, runs: 0 }
+  const daemon = { accounts: [] as unknown[], exitCode: 0, runs: 0, stdout: undefined as string | undefined, argv: [] as string[] }
   const store = new Map()
   on('ui.log', () => ({ value: undefined }))
   on('session.id', () => ({ value: 'sid' }))
@@ -19,14 +19,16 @@ function engine(on) {
       return { value: { exitCode: 0, stdout: '', stderr: '' } }
     }
     daemon.runs += 1
-    return { value: { exitCode: daemon.exitCode, stdout: JSON.stringify({ result: { accounts: daemon.accounts } }), stderr: '' } }
+    daemon.argv = argv
+    const stdout = daemon.stdout ?? JSON.stringify({ result: { accounts: daemon.accounts } })
+    return { value: { exitCode: daemon.exitCode, stdout, stderr: '' } }
   })
-  on('tool.call', () => ({ result: {} }))
+  on('tool.call', (_, e) => (e.file_path === 'refused' ? { deny: 'no' } : { result: {} }))
   return { clock, daemon }
 }
 
 const local = (sessionPct: number, weeklyPct: number, nowMs: number) => ({
-  local: true, sessionPct, weeklyPct,
+  local: true, sessionPct, weeklyPct, updatedAt: Math.floor(nowMs / 1000),
   sessionResetsAt: Math.floor(nowMs / 1000) + 3 * 3600 + 20 * 60,
   weeklyResetsAt: Math.floor(nowMs / 1000) + 4 * 86400,
 })
@@ -93,4 +95,56 @@ test('another account at the limit does not speak for this one', async ($, on) =
   const { clock, daemon } = engine(on)
   daemon.accounts = [{ ...local(99, 99, clock.now), local: false }, local(10, 10, clock.now)]
   expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toBe(undefined)
+})
+
+test("the session's own account speaks, not this Mac's", async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [local(10, 10, clock.now), { ...local(97, 30, clock.now), local: false, session: true }]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('5h 97%')
+  expect(daemon.argv).toEqual(['canopyctl', 'usage', '--session-id', 'sid'])
+})
+
+test('an account with no numbers yet says nothing and keeps the band', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [local(91, 50, clock.now)]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('reached 90%')
+  clock.now += USAGE_CHECK_EVERY_MS
+  daemon.accounts = [{ local: true }]
+  await $.tool.call({ tool: 'Read', file_path: '/a' })
+  clock.now += USAGE_CHECK_EVERY_MS
+  daemon.accounts = [local(91, 50, clock.now)]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toBe(undefined)
+})
+
+test('an account with no 5h window is judged by its weekly one', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  const { sessionPct, sessionResetsAt, ...weeklyOnly } = local(0, 91, clock.now)
+  daemon.accounts = [weeklyOnly]
+  const text = note(await $.tool.call({ tool: 'Read', file_path: '/a' }))
+  expect(text).toContain('reached 90%')
+  expect(text).not.toContain('5h')
+})
+
+test('a model-scoped window counts', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [{ ...local(10, 10, clock.now), modelScoped: [{ name: 'Weekly Fable', pct: 96 }] }]
+  const text = note(await $.tool.call({ tool: 'Read', file_path: '/a' }))
+  expect(text).toContain('reached 95%')
+  expect(text).toContain('Weekly Fable 96%')
+})
+
+test('a refused call asks nothing and carries no note', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [local(99, 99, clock.now)]
+  const r = await $.tool.call({ tool: 'Read', file_path: 'refused' })
+  expect(r.deny).toBe('no')
+  expect(daemon.runs).toBe(0)
+})
+
+test('an unreadable answer leaves the tool result alone', async ($, on) => {
+  const { daemon } = engine(on)
+  daemon.stdout = 'not json'
+  const r = await $.tool.call({ tool: 'Read', file_path: '/a' })
+  expect(r.deny).toBe(undefined)
+  expect(note(r)).toBe(undefined)
 })

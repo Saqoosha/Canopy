@@ -46,11 +46,12 @@ function inWords(ms) {
   return d ? `${d}d${h}h` : h ? `${h}h${m}m` : `${m}m`
 }
 
-// The note for this Mac's account and the highest band it reached (0 below every band), or undefined
-// when the answer holds no local account.
+// The note for this session's account (this Mac's when the daemon did not mark one) and the highest
+// band it reached (0 below every band), or undefined when that account has no numbers yet.
 export function usageNote(accounts, nowMs) {
-  const local = (accounts ?? []).find(a => a?.local)
-  if (!local) return undefined
+  const list = accounts ?? []
+  const local = list.find(a => a?.session) ?? list.find(a => a?.local)
+  if (typeof local?.updatedAt !== 'number') return undefined
   const windows = []
   if (typeof local.sessionPct === 'number') windows.push(['5h', local.sessionPct, local.sessionResetsAt])
   if (typeof local.weeklyPct === 'number') windows.push(['weekly', local.weeklyPct, local.weeklyResetsAt])
@@ -648,25 +649,27 @@ async function gateToolCall($, e, next) {
 // the main conversation is the one that decides to pause. Falling below a band re-arms it.
 async function withUsageNote($, r) {
   if (r?.deny) return r
-  const sid = await $.session.id()
-  const now = await $.clock.now()
-  const last = await $.store.get(`usage-check:${sid}`).catch(() => undefined)
-  if (typeof last === 'number' && now - last < USAGE_CHECK_EVERY_MS) return r
-  await $.store.set(`usage-check:${sid}`, now).catch(() => {})
-  const run = await $.process.run(['canopyctl', 'usage'], { cwd: '/' }).catch(() => undefined)
-  if (!run || run.exitCode !== 0) return r
-  let note
   try {
-    note = usageNote(JSON.parse(run.stdout).result?.accounts, now)
+    const sid = await $.session.id()
+    const now = await $.clock.now()
+    const last = await $.store.get(`usage-check:${sid}`).catch(() => undefined)
+    if (typeof last === 'number' && now - last < USAGE_CHECK_EVERY_MS) return r
+    await $.store.set(`usage-check:${sid}`, now).catch(() => {})
+    // An older daemon answers `unknown verb`, exit 1.
+    const run = await $.process.run(['canopyctl', 'usage', '--session-id', sid], { cwd: '/' })
+    if (run.exitCode !== 0) return r
+    const note = usageNote(JSON.parse(run.stdout).result?.accounts, now)
+    if (!note) return r
+    const told = await $.store.get(`usage-band:${sid}`).catch(() => undefined)
+    const toldBand = typeof told === 'number' ? told : 0
+    if (note.band === toldBand) return r
+    await $.store.set(`usage-band:${sid}`, note.band).catch(() => {})
+    if (note.band < toldBand) return r
+    return { ...r, context: [...(r?.context ?? []), note.text] }
   } catch {
+    // The usage note must never cost the tool its result.
     return r
   }
-  if (!note) return r
-  const told = await $.store.get(`usage-band:${sid}`).catch(() => undefined)
-  if (note.band === (typeof told === 'number' ? told : 0)) return r
-  await $.store.set(`usage-band:${sid}`, note.band).catch(() => {})
-  if (note.band < (typeof told === 'number' ? told : 0)) return r
-  return { ...r, context: [...(r.context ?? []), note.text] }
 }
 
 // The worktree this module is re-entering after a removal that did not happen.

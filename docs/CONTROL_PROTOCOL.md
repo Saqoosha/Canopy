@@ -326,17 +326,19 @@ Carry Claude Code's cross-session messages (`SendMessage`) between paired Macs
 
 ### `get_usage`
 
-Read-only, no params. The account usage the daemon's sessions last heard
+Read-only. The account usage the daemon's sessions last heard
 (`SharedRateLimitData`); it never calls `/api/oauth/usage`, whose budget is per
-account. Result `accounts`: this Mac's account first (`local: true`), then each
-other account an open session uses. Each row: `account` (email or host),
-`weeklyPct`, `hasSessionWindow`, and when known `sessionPct` (absent when
-`hasSessionWindow` is false), `sessionResetsAt`, `weeklyResetsAt`, `updatedAt`
-(epoch seconds), `modelScoped` (`name`, `pct`, `resetsAt`). No `updatedAt`
-means no session has heard numbers yet, so the percentages are placeholders.
-`canopyctl usage --line` prints one line per account in local time. The
+account. Optional param `sessionId`: that session's account is marked
+`session: true`. Result `accounts`: this Mac's account first (`local: true`),
+then each other account a running session or mirror pane writes into. Each row
+has `local` and, when known, `account` (email or host). Once numbers have
+arrived it also has `updatedAt`, `hasSessionWindow`, `weeklyPct`, `sessionPct`
+(absent without a 5-hour window), `sessionResetsAt`, `weeklyResetsAt` and
+`modelScoped` (`name`, `pct`, `resetsAt`). Times are epoch seconds. A window
+whose reset has passed reads 0% with no reset time. `canopyctl usage --line`
+prints one line per account in local time and waits at most 5 s. The
 canopy-bridge hook reads it at most every 2 minutes and tells the model when
-this Mac's account crosses 80, 90 or 95%.
+the session's account crosses 80, 90 or 95%.
 
 ### `pending_requests`
 

@@ -243,16 +243,22 @@ final class RateLimitAccount {
     /// When numbers last arrived; nil before the first.
     var lastAppliedAt: Date? { lastAppliedTime == .distantPast ? nil : lastAppliedTime }
 
-    /// One `get_usage` row. Dates are epoch seconds; a key is absent when unknown.
-    func usageWire(email: String?) -> [String: Any] {
-        var row: [String: Any] = ["local": key == nil, "weeklyPct": weeklyPct,
-                                  "hasSessionWindow": !hasNoSessionWindow]
+    /// One `get_usage` row. Dates are epoch seconds; a key is absent when unknown. Before the first
+    /// numbers arrive the row has no percentages; a window whose reset has passed reads 0%.
+    func usageWire(email: String?, now: Date) -> [String: Any] {
+        var row: [String: Any] = ["local": key == nil]
         if let name = label ?? email { row["account"] = name }
-        if !hasNoSessionWindow { row["sessionPct"] = sessionPct }
-        if let date = sessionResetDate { row["sessionResetsAt"] = Int(date.timeIntervalSince1970) }
-        if let date = weeklyResetDate { row["weeklyResetsAt"] = Int(date.timeIntervalSince1970) }
-        if let date = lastAppliedAt { row["updatedAt"] = Int(date.timeIntervalSince1970) }
-        let scoped = modelScoped.filter(\.isFresh).map { limit -> [String: Any] in
+        guard let updated = lastAppliedAt else { return row }
+        row["updatedAt"] = Int(updated.timeIntervalSince1970)
+        row["hasSessionWindow"] = !hasNoSessionWindow
+        func window(_ pct: Int, _ reset: Date?, _ pctKey: String, _ resetKey: String) {
+            if let reset, reset <= now { row[pctKey] = 0; return }
+            row[pctKey] = pct
+            if let reset { row[resetKey] = Int(reset.timeIntervalSince1970) }
+        }
+        if !hasNoSessionWindow { window(sessionPct, sessionResetDate, "sessionPct", "sessionResetsAt") }
+        window(weeklyPct, weeklyResetDate, "weeklyPct", "weeklyResetsAt")
+        let scoped = modelScoped.filter { ($0.resetDate ?? .distantFuture) > now }.map { limit -> [String: Any] in
             var entry: [String: Any] = ["name": limit.displayName, "pct": limit.pct]
             if let date = limit.resetDate { entry["resetsAt"] = Int(date.timeIntervalSince1970) }
             return entry

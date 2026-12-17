@@ -68,12 +68,7 @@ final class ControlSession {
         case "restart_session": restartSession(request)
         case "switch_account": switchAccount(request)
         case "list_accounts": listAccounts(request)
-        case "get_usage":
-            // What the sessions last heard; never a fetch, the endpoint's budget is per account.
-            let shared = SharedRateLimitData.shared
-            let rows = [shared.local.usageWire(email: ClaudeAccountInfo.current()?.email)]
-                + shared.others.map { $0.usageWire(email: nil) }
-            reply(request, ["accounts": rows])
+        case "get_usage": getUsage(request)
         case "show_session": showSession(request)
         case "move_session": moveSession(request)
         case "job_watch": jobWatch(request)
@@ -900,6 +895,20 @@ final class ControlSession {
             return
         }
         reply(request, ["ok": true])
+    }
+
+    /// What the sessions last heard; never a fetch, the endpoint's budget is per account.
+    /// With `sessionId`, that session's account is marked `session: true`.
+    private func getUsage(_ request: ControlProtocol.Request) {
+        let shared = SharedRateLimitData.shared
+        let mine = store.openSession(for: ControlProtocol.sessionRefs(request.params))?.shim?.rateLimitAccount
+        let accounts = [shared.local] + shared.others.filter { ShimProcess.isWriting(to: $0) || RemoteMirrorBridge.isWriting(to: $0) }
+        let now = Date()
+        reply(request, ["accounts": accounts.map { account in
+            var row = account.usageWire(email: account === shared.local ? ClaudeAccountInfo.current()?.email : nil, now: now)
+            if let mine, mine === account { row["session"] = true }
+            return row
+        }])
     }
 
     private func listAccounts(_ request: ControlProtocol.Request) {
