@@ -20,6 +20,7 @@ DEFAULT_SOCK = (
 # wait_turn polls for 60s; the read has to outlast that. A listen also hears a
 # heartbeat every 30s, so --follow treats 90s of silence as a dead connection.
 READ_TIMEOUT = 90.0
+USAGE_READ_TIMEOUT = 5.0
 # --follow: each listen's own timeout, and the reconnect backoff ceiling.
 FOLLOW_LISTEN_TIMEOUT = 300
 FOLLOW_MAX_BACKOFF = 30.0
@@ -169,6 +170,17 @@ def main(argv):
         "SendMessage takes",
     )
 
+    usage_p = sub.add_parser(
+        "usage",
+        help="get_usage: account usage (5h, weekly) as the sessions last heard it; never calls the API",
+    )
+    usage_p.add_argument(
+        "--line", action="store_true", help="one line per account with local reset times"
+    )
+    usage_p.add_argument(
+        "--session-id", dest="session_id", help="mark this session's account with session: true"
+    )
+
     history_p = sub.add_parser(
         "history", help="history: the last turns, pane and phone ones included"
     )
@@ -220,6 +232,9 @@ def main(argv):
     read_timeout = READ_TIMEOUT
     if args.cmd == "listen":
         read_timeout = min(args.timeout, 3600) + 30
+    if args.cmd == "usage":
+        # A hook waits on this after every tool call it checks; a busy daemon must not hold the tool.
+        read_timeout = USAGE_READ_TIMEOUT
     try:
         result = transact(args.socket, verb, params, read_timeout)
     except HelloRefused as exc:
@@ -230,6 +245,9 @@ def main(argv):
         # A listen loop retries this with its cursor; a daemon restart lands here.
         return 4 if args.cmd == "listen" else 1
     body = result["result"] if isinstance(result.get("result"), dict) else result
+    if args.cmd == "usage" and args.line and "error" not in result:
+        print_usage_lines(body.get("accounts", []))
+        return 0
     if getattr(args, "table", False) and "error" not in result:
         print_session_table(body.get("sessions", []))
         return 0
@@ -315,6 +333,35 @@ def as_seconds(value):
         return float(value) if value and "." in value else int(value)
     except (TypeError, ValueError):
         return value
+
+
+def print_usage_lines(accounts):
+    """account: 5h N% · resets HH:MM, weekly N% · resets MM-DD HH:MM (updated ...)"""
+    import datetime
+
+    today = datetime.date.today()
+
+    def when(seconds):
+        moment = datetime.datetime.fromtimestamp(seconds)
+        return moment.strftime("%H:%M" if moment.date() == today else "%m-%d %H:%M")
+
+    for row in accounts:
+        name = row.get("account") or ("this Mac" if row.get("local") else "?")
+        if row.get("session"):
+            name += " (this session)"
+        if "updatedAt" not in row:
+            print(f"{name}: no numbers yet")
+            continue
+        windows = []
+        if "sessionPct" in row:
+            windows.append(("5h", row["sessionPct"], row.get("sessionResetsAt")))
+        windows.append(("weekly", row["weeklyPct"], row.get("weeklyResetsAt")))
+        if "weeklySonnetPct" in row:
+            windows.append(("weekly Sonnet", row["weeklySonnetPct"], row.get("weeklySonnetResetsAt")))
+        for scoped in row.get("modelScoped", []):
+            windows.append((scoped["name"], scoped["pct"], scoped.get("resetsAt")))
+        parts = [f"{label} {pct}%" + (f" · resets {when(at)}" if at else "") for label, pct, at in windows]
+        print(f"{name}: " + ", ".join(parts) + f" (updated {when(row['updatedAt'])})")
 
 
 def print_session_table(sessions):
@@ -439,6 +486,8 @@ def build(args):
         return "move_session", {"sessionId": args.session_id, "path": args.path}
     if args.cmd == "peers":
         return "remote_peers", {}
+    if args.cmd == "usage":
+        return "get_usage", {"sessionId": args.session_id} if args.session_id else {}
     params = session_params(args)
     if args.cmd == "history":
         if args.limit is not None:

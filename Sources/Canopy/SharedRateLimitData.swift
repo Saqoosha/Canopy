@@ -240,6 +240,36 @@ final class RateLimitAccount {
     /// When usage numbers last reached this account from any writer (shim, mirror frame, direct fetch).
     private var lastAppliedTime: Date = .distantPast
 
+    /// When numbers last arrived; nil before the first.
+    var lastAppliedAt: Date? { lastAppliedTime == .distantPast ? nil : lastAppliedTime }
+
+    /// One `get_usage` row. Dates are epoch seconds; a key is absent when unknown. Before the first
+    /// numbers arrive the row has no percentages; a window whose reset has passed reads 0%.
+    func usageWire(email: String?, now: Date) -> [String: Any] {
+        var row: [String: Any] = ["local": key == nil]
+        if let name = label ?? email { row["account"] = name }
+        guard let updated = lastAppliedAt else { return row }
+        row["updatedAt"] = Int(updated.timeIntervalSince1970)
+        row["hasSessionWindow"] = !hasNoSessionWindow
+        func window(_ pct: Int, _ reset: Date?, _ pctKey: String, _ resetKey: String) {
+            if let reset, reset <= now { row[pctKey] = 0; return }
+            row[pctKey] = pct
+            if let reset { row[resetKey] = Int(reset.timeIntervalSince1970) }
+        }
+        if !hasNoSessionWindow { window(sessionPct, sessionResetDate, "sessionPct", "sessionResetsAt") }
+        window(weeklyPct, weeklyResetDate, "weeklyPct", "weeklyResetsAt")
+        if weeklyResetDateSonnet != nil || weeklyPctSonnet > 0 {
+            window(weeklyPctSonnet, weeklyResetDateSonnet, "weeklySonnetPct", "weeklySonnetResetsAt")
+        }
+        let scoped = modelScoped.filter { ($0.resetDate ?? .distantFuture) > now }.map { limit -> [String: Any] in
+            var entry: [String: Any] = ["name": limit.displayName, "pct": limit.pct]
+            if let date = limit.resetDate { entry["resetsAt"] = Int(date.timeIntervalSince1970) }
+            return entry
+        }
+        if !scoped.isEmpty { row["modelScoped"] = scoped }
+        return row
+    }
+
     /// Whether numbers arrived within `interval`. Unlike `requestedWithin`, a request that failed does not count.
     func appliedWithin(_ interval: TimeInterval) -> Bool {
         Date().timeIntervalSince(lastAppliedTime) < interval

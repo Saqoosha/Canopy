@@ -15686,6 +15686,31 @@ enum SidebarLogicProbe {
             record("raw usage: a 5-hour window that has not started is not read as Ultra",
                    !notStarted.hasNoSessionWindow)
 
+            // `get_usage` rows: what the canopy-bridge hook decides on.
+            let beforeReset = reset5h.addingTimeInterval(-60)
+            let empty = RateLimitAccount(label: "probe-empty").usageWire(email: nil, now: beforeReset)
+            record("get_usage: a record with no numbers yet has no percentages",
+                   empty["updatedAt"] == nil && empty["weeklyPct"] == nil && empty["sessionPct"] == nil)
+            let wire = source.usageWire(email: nil, now: beforeReset)
+            record("get_usage: percentages and epoch-second resets as sent",
+                   wire["sessionPct"] as? Int == 1 && wire["weeklyPct"] as? Int == 42
+                   && wire["sessionResetsAt"] as? Int == 1_790_000_000 && wire["weeklyResetsAt"] as? Int == 1_790_400_000
+                   && wire["updatedAt"] is Int)
+            record("get_usage: the Sonnet weekly window carried",
+                   wire["weeklySonnetPct"] as? Int == 7 && wire["weeklySonnetResetsAt"] as? Int == 1_790_400_000)
+            record("get_usage: per-model rows carried",
+                   (wire["modelScoped"] as? [[String: Any]])?.first?["name"] as? String == "Fable")
+            let afterReset = source.usageWire(email: nil, now: reset5h)
+            record("get_usage: an elapsed window reads 0% with no reset, the others unchanged",
+                   afterReset["sessionPct"] as? Int == 0 && afterReset["sessionResetsAt"] == nil
+                   && afterReset["weeklyPct"] as? Int == 42)
+            let ultraWire = ultra.usageWire(email: nil, now: beforeReset)
+            record("get_usage: an account without a 5-hour window sends no 5-hour percentage",
+                   ultraWire["sessionPct"] == nil && ultraWire["hasSessionWindow"] as? Bool == false)
+            record("get_usage: only this Mac's record is local",
+                   SharedRateLimitData.shared.local.usageWire(email: nil, now: beforeReset)["local"] as? Bool == true
+                   && RateLimitAccount(label: "k", key: .email("probe@example.com")).usageWire(email: nil, now: beforeReset)["local"] as? Bool == false)
+
             // Keep-alive quota: the weekly window stands in when there is no 5-hour one.
             let quotaNow = Date()
             let quota = RateLimitAccount(label: "probe-quota")

@@ -36,6 +36,39 @@ export const JOB_NUDGE = 'This looks like a long-running job. Unless it is alrea
 const JOB_NUDGE_EVERY_MS = 30 * 60_000
 const REGISTERS_JOB = /\bcanopyctl\b[^|;]*\bjob\s+watch\b/
 
+// Account usage the daemon last heard (`canopyctl usage`), told to the model when it crosses a band upward.
+export const USAGE_BANDS = [80, 90, 95]
+export const USAGE_CHECK_EVERY_MS = 2 * 60_000
+
+function inWords(ms) {
+  const minutes = Math.max(0, Math.round(ms / 60_000))
+  const d = Math.floor(minutes / 1440), h = Math.floor(minutes % 1440 / 60), m = minutes % 60
+  return d ? `${d}d${h}h` : h ? `${h}h${m}m` : `${m}m`
+}
+
+// The note for the account the daemon marked as this session's, the highest band it reached (0 below
+// every band) and a name to file the band under; undefined when none is marked or it has no numbers yet.
+export function usageNote(accounts, nowMs) {
+  const local = (accounts ?? []).find(a => a?.session)
+  if (typeof local?.updatedAt !== 'number') return undefined
+  const windows = []
+  if (typeof local.sessionPct === 'number') windows.push(['5h', local.sessionPct, local.sessionResetsAt])
+  if (typeof local.weeklyPct === 'number') windows.push(['weekly', local.weeklyPct, local.weeklyResetsAt])
+  if (typeof local.weeklySonnetPct === 'number') windows.push(['weekly Sonnet', local.weeklySonnetPct, local.weeklySonnetResetsAt])
+  for (const s of local.modelScoped ?? []) windows.push([s.name, s.pct, s.resetsAt])
+  const top = Math.max(0, ...windows.map(w => w[1]))
+  const band = Math.max(0, ...USAGE_BANDS.filter(b => top >= b))
+  const parts = windows.map(([name, pct, at]) =>
+    `${name} ${pct}%` + (typeof at === 'number' ? ` (resets in ${inWords(at * 1000 - nowMs)})` : ''))
+  return {
+    band,
+    account: local.local ? 'local' : String(local.account ?? '?'),
+    text: `[usage] Claude account usage reached ${band}%: ${parts.join(', ')}. `
+      + 'At 100% every turn stops until that window resets: reach a commit point and leave handoff notes before then. '
+      + '`canopyctl usage --line` reads it again.',
+  }
+}
+
 // Commands that delete a worktree folder: git's own removal, or deleting it outright.
 const REMOVES = /\bworktree\s+remove\b|\brm\s+(?:-\w+\s+)*-\w*[rR]/
 
@@ -585,6 +618,63 @@ async function grantedDenial($, e, grant) {
   return `${e.tool} is not available for a Slack member's request`
 }
 
+// Every tool call: the worktree block, the grant command, and the Slack read-only gate.
+async function gateToolCall($, e, next) {
+  if (blocked) {
+    return { deny: `Canopy could not move this session into its worktree (${blocked}), so tools are blocked to keep the main checkout untouched. Close the pane and reopen the session from the sidebar.` }
+  }
+  if (e.tool === 'Skill' && String(e.skill ?? e.command ?? '').replace(/^\//, '').split(/[\s:]/).includes(GRANT_COMMAND)) {
+    return { deny: `/${GRANT_COMMAND} is Saqoosha's to type.` }
+  }
+  if (slackQuestion === undefined) {
+    const r = await next(e)
+    // A command that finished in a turn Saqoosha started becomes one an allowed member may repeat.
+    if (ownerTurn && e.tool === 'Bash' && !e.run_in_background && !r?.deny && !r?.isError) {
+      await learnCommands($, e.command ?? '')
+    }
+    return r
+  }
+  const grant = slackGrant
+  const why = await (grant ? grantedDenial($, e, grant) : slackDenial($, e)).catch(err => `the check failed (${String(err)})`)
+  if (why) {
+    slackLog($, { denied: e.tool })
+    return grant
+      ? { deny: `Not for a Slack member's request: ${why}. Leave it for Saqoosha and tell him.` }
+      : { deny: `Reading a Slack reply is read-only: ${why}. Leave it for Saqoosha: a prompt or skill he sends after this turn ends lifts this.` }
+  }
+  return next(e)
+}
+
+// One note each time the session's account usage crosses a band upward, so a session running
+// unattended can stop at a commit point before the limit stops it. Main conversation only: it is
+// the one that decides to pause, and a subagent would use the note up. Falling below re-arms it.
+async function withUsageNote($, e, r) {
+  if (r?.deny || (typeof e.agentId === 'string' && e.agentId)) return r
+  try {
+    const sid = await $.session.id()
+    const now = await $.clock.now()
+    const last = await $.store.get(`usage-check:${sid}`).catch(() => undefined)
+    if (typeof last === 'number' && now - last < USAGE_CHECK_EVERY_MS) return r
+    await $.store.set(`usage-check:${sid}`, now).catch(() => {})
+    // An older daemon answers `unknown verb`, exit 1.
+    const run = await $.process.run(['canopyctl', 'usage', '--session-id', sid], { cwd: '/' })
+    if (run.exitCode !== 0) return r
+    const note = usageNote(JSON.parse(run.stdout).result?.accounts, now)
+    if (!note) return r
+    // By account too: `switch_account` keeps the session id.
+    const bandKey = `usage-band:${sid}:${note.account}`
+    const told = await $.store.get(bandKey).catch(() => undefined)
+    const toldBand = typeof told === 'number' ? told : 0
+    if (note.band === toldBand) return r
+    await $.store.set(bandKey, note.band).catch(() => {})
+    if (note.band < toldBand) return r
+    return { ...r, context: [...(r?.context ?? []), note.text] }
+  } catch {
+    // The usage note must never cost the tool its result.
+    return r
+  }
+}
+
 // The worktree this module is re-entering after a removal that did not happen.
 let reentering
 // Set when entering failed: the CLI is in the main checkout while Canopy shows the worktree.
@@ -762,31 +852,8 @@ export function register(on) {
   // After a failed entry every tool would act on the main checkout. While reading a Slack reply:
   // `slackDenial` (reads only), or `grantedDenial` for a member Saqoosha allowed. The reason
   // goes back to the model.
-  on('tool.call', async ($, e, next) => {
-    if (blocked) {
-      return { deny: `Canopy could not move this session into its worktree (${blocked}), so tools are blocked to keep the main checkout untouched. Close the pane and reopen the session from the sidebar.` }
-    }
-    if (e.tool === 'Skill' && String(e.skill ?? e.command ?? '').replace(/^\//, '').split(/[\s:]/).includes(GRANT_COMMAND)) {
-      return { deny: `/${GRANT_COMMAND} is Saqoosha's to type.` }
-    }
-    if (slackQuestion === undefined) {
-      const r = await next(e)
-      // A command that finished in a turn Saqoosha started becomes one an allowed member may repeat.
-      if (ownerTurn && e.tool === 'Bash' && !e.run_in_background && !r?.deny && !r?.isError) {
-        await learnCommands($, e.command ?? '')
-      }
-      return r
-    }
-    const grant = slackGrant
-    const why = await (grant ? grantedDenial($, e, grant) : slackDenial($, e)).catch(err => `the check failed (${String(err)})`)
-    if (why) {
-      slackLog($, { denied: e.tool })
-      return grant
-        ? { deny: `Not for a Slack member's request: ${why}. Leave it for Saqoosha and tell him.` }
-        : { deny: `Reading a Slack reply is read-only: ${why}. Leave it for Saqoosha: a prompt or skill he sends after this turn ends lifts this.` }
-    }
-    return next(e)
-  })
+  // One registration: a module may hold only one tool.call without a matcher.
+  on('tool.call', async ($, e, next) => withUsageNote($, e, await gateToolCall($, e, next)))
 
   // A removal leaves the transcript in the worktree's project folder; leaving
   // with ExitWorktree first moves it to the checkout's. If the worktree is still
