@@ -898,7 +898,7 @@ final class ControlSession {
     }
 
     /// What the sessions last heard; never a fetch, the endpoint's budget is per account.
-    /// With `sessionId`, that session's account is marked `session: true`.
+    /// With `sessionId`, that session's account is marked `session: true`; no mark means it was not found.
     private func getUsage(_ request: ControlProtocol.Request) {
         let shared = SharedRateLimitData.shared
         let mine = store.openSession(for: ControlProtocol.sessionRefs(request.params))?.shim?.rateLimitAccount

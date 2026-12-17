@@ -46,15 +46,15 @@ function inWords(ms) {
   return d ? `${d}d${h}h` : h ? `${h}h${m}m` : `${m}m`
 }
 
-// The note for this session's account (this Mac's when the daemon did not mark one) and the highest
-// band it reached (0 below every band), or undefined when that account has no numbers yet.
+// The note for the account the daemon marked as this session's, the highest band it reached (0 below
+// every band) and a name to file the band under; undefined when none is marked or it has no numbers yet.
 export function usageNote(accounts, nowMs) {
-  const list = accounts ?? []
-  const local = list.find(a => a?.session) ?? list.find(a => a?.local)
+  const local = (accounts ?? []).find(a => a?.session)
   if (typeof local?.updatedAt !== 'number') return undefined
   const windows = []
   if (typeof local.sessionPct === 'number') windows.push(['5h', local.sessionPct, local.sessionResetsAt])
   if (typeof local.weeklyPct === 'number') windows.push(['weekly', local.weeklyPct, local.weeklyResetsAt])
+  if (typeof local.weeklySonnetPct === 'number') windows.push(['weekly Sonnet', local.weeklySonnetPct, local.weeklySonnetResetsAt])
   for (const s of local.modelScoped ?? []) windows.push([s.name, s.pct, s.resetsAt])
   const top = Math.max(0, ...windows.map(w => w[1]))
   const band = Math.max(0, ...USAGE_BANDS.filter(b => top >= b))
@@ -62,6 +62,7 @@ export function usageNote(accounts, nowMs) {
     `${name} ${pct}%` + (typeof at === 'number' ? ` (resets in ${inWords(at * 1000 - nowMs)})` : ''))
   return {
     band,
+    account: local.local ? 'local' : String(local.account ?? '?'),
     text: `[usage] Claude account usage reached ${band}%: ${parts.join(', ')}. `
       + 'At 100% every turn stops until that window resets: reach a commit point and leave handoff notes before then. '
       + '`canopyctl usage --line` reads it again.',
@@ -644,11 +645,11 @@ async function gateToolCall($, e, next) {
   return next(e)
 }
 
-// One note each time this Mac's account usage crosses a band upward, so a session running
-// unattended can stop at a commit point before the limit stops it. Keyed by session, not agent:
-// the main conversation is the one that decides to pause. Falling below a band re-arms it.
-async function withUsageNote($, r) {
-  if (r?.deny) return r
+// One note each time the session's account usage crosses a band upward, so a session running
+// unattended can stop at a commit point before the limit stops it. Main conversation only: it is
+// the one that decides to pause, and a subagent would use the note up. Falling below re-arms it.
+async function withUsageNote($, e, r) {
+  if (r?.deny || (typeof e.agentId === 'string' && e.agentId)) return r
   try {
     const sid = await $.session.id()
     const now = await $.clock.now()
@@ -660,10 +661,12 @@ async function withUsageNote($, r) {
     if (run.exitCode !== 0) return r
     const note = usageNote(JSON.parse(run.stdout).result?.accounts, now)
     if (!note) return r
-    const told = await $.store.get(`usage-band:${sid}`).catch(() => undefined)
+    // By account too: `switch_account` keeps the session id.
+    const bandKey = `usage-band:${sid}:${note.account}`
+    const told = await $.store.get(bandKey).catch(() => undefined)
     const toldBand = typeof told === 'number' ? told : 0
     if (note.band === toldBand) return r
-    await $.store.set(`usage-band:${sid}`, note.band).catch(() => {})
+    await $.store.set(bandKey, note.band).catch(() => {})
     if (note.band < toldBand) return r
     return { ...r, context: [...(r?.context ?? []), note.text] }
   } catch {
@@ -850,7 +853,7 @@ export function register(on) {
   // `slackDenial` (reads only), or `grantedDenial` for a member Saqoosha allowed. The reason
   // goes back to the model.
   // One registration: a module may hold only one tool.call without a matcher.
-  on('tool.call', async ($, e, next) => withUsageNote($, await gateToolCall($, e, next)))
+  on('tool.call', async ($, e, next) => withUsageNote($, e, await gateToolCall($, e, next)))
 
   // A removal leaves the transcript in the worktree's project folder; leaving
   // with ExitWorktree first moves it to the checkout's. If the worktree is still

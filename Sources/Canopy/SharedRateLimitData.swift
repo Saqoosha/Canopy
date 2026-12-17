@@ -258,6 +258,9 @@ final class RateLimitAccount {
         }
         if !hasNoSessionWindow { window(sessionPct, sessionResetDate, "sessionPct", "sessionResetsAt") }
         window(weeklyPct, weeklyResetDate, "weeklyPct", "weeklyResetsAt")
+        if weeklyResetDateSonnet != nil || weeklyPctSonnet > 0 {
+            window(weeklyPctSonnet, weeklyResetDateSonnet, "weeklySonnetPct", "weeklySonnetResetsAt")
+        }
         let scoped = modelScoped.filter { ($0.resetDate ?? .distantFuture) > now }.map { limit -> [String: Any] in
             var entry: [String: Any] = ["name": limit.displayName, "pct": limit.pct]
             if let date = limit.resetDate { entry["resetsAt"] = Int(date.timeIntervalSince1970) }

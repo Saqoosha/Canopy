@@ -15696,6 +15696,8 @@ enum SidebarLogicProbe {
                    wire["sessionPct"] as? Int == 1 && wire["weeklyPct"] as? Int == 42
                    && wire["sessionResetsAt"] as? Int == 1_790_000_000 && wire["weeklyResetsAt"] as? Int == 1_790_400_000
                    && wire["updatedAt"] is Int)
+            record("get_usage: the Sonnet weekly window carried",
+                   wire["weeklySonnetPct"] as? Int == 7 && wire["weeklySonnetResetsAt"] as? Int == 1_790_400_000)
             record("get_usage: per-model rows carried",
                    (wire["modelScoped"] as? [[String: Any]])?.first?["name"] as? String == "Fable")
             let afterReset = source.usageWire(email: nil, now: reset5h)

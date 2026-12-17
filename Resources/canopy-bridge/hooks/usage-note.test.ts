@@ -28,7 +28,7 @@ function engine(on) {
 }
 
 const local = (sessionPct: number, weeklyPct: number, nowMs: number) => ({
-  local: true, sessionPct, weeklyPct, updatedAt: Math.floor(nowMs / 1000),
+  local: true, session: true, sessionPct, weeklyPct, updatedAt: Math.floor(nowMs / 1000),
   sessionResetsAt: Math.floor(nowMs / 1000) + 3 * 3600 + 20 * 60,
   weeklyResetsAt: Math.floor(nowMs / 1000) + 4 * 86400,
 })
@@ -93,13 +93,13 @@ test('an older daemon without get_usage says nothing', async ($, on) => {
 
 test('another account at the limit does not speak for this one', async ($, on) => {
   const { clock, daemon } = engine(on)
-  daemon.accounts = [{ ...local(99, 99, clock.now), local: false }, local(10, 10, clock.now)]
+  daemon.accounts = [{ ...local(99, 99, clock.now), local: false, session: false, account: 'b@x' }, local(10, 10, clock.now)]
   expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toBe(undefined)
 })
 
 test("the session's own account speaks, not this Mac's", async ($, on) => {
   const { clock, daemon } = engine(on)
-  daemon.accounts = [local(10, 10, clock.now), { ...local(97, 30, clock.now), local: false, session: true }]
+  daemon.accounts = [{ ...local(99, 99, clock.now), session: false }, { ...local(97, 30, clock.now), local: false, account: 'b@x' }]
   expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('5h 97%')
   expect(daemon.argv).toEqual(['canopyctl', 'usage', '--session-id', 'sid'])
 })
@@ -147,4 +147,33 @@ test('an unreadable answer leaves the tool result alone', async ($, on) => {
   const r = await $.tool.call({ tool: 'Read', file_path: '/a' })
   expect(r.deny).toBe(undefined)
   expect(note(r)).toBe(undefined)
+})
+
+test('a session the daemon did not find gets nothing, not this Mac\'s numbers', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [{ ...local(99, 99, clock.now), session: false }]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toBe(undefined)
+})
+
+test("a subagent's tool call neither gets the note nor uses it up", async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [local(91, 50, clock.now)]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'sub1' }))).toBe(undefined)
+  expect(daemon.runs).toBe(0)
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('reached 90%')
+})
+
+test('a switch to another account is judged afresh', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [local(91, 50, clock.now)]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('reached 90%')
+  clock.now += USAGE_CHECK_EVERY_MS
+  daemon.accounts = [{ ...local(92, 50, clock.now), local: false, account: 'b@x' }]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('5h 92%')
+})
+
+test('the Sonnet weekly window counts', async ($, on) => {
+  const { clock, daemon } = engine(on)
+  daemon.accounts = [{ ...local(10, 10, clock.now), weeklySonnetPct: 93 }]
+  expect(note(await $.tool.call({ tool: 'Read', file_path: '/a' }))).toContain('weekly Sonnet 93%')
 })

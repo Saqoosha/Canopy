@@ -356,6 +356,8 @@ def print_usage_lines(accounts):
         if "sessionPct" in row:
             windows.append(("5h", row["sessionPct"], row.get("sessionResetsAt")))
         windows.append(("weekly", row["weeklyPct"], row.get("weeklyResetsAt")))
+        if "weeklySonnetPct" in row:
+            windows.append(("weekly Sonnet", row["weeklySonnetPct"], row.get("weeklySonnetResetsAt")))
         for scoped in row.get("modelScoped", []):
             windows.append((scoped["name"], scoped["pct"], scoped.get("resetsAt")))
         parts = [f"{label} {pct}%" + (f" · resets {when(at)}" if at else "") for label, pct, at in windows]
