@@ -4117,10 +4117,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             }
             if let own, let live = channelId, own != live {
                 if dict["channelId"] as? String == own { dict["channelId"] = live }
-                // `start_speech_to_text` names the session in `sessionChannelId`; its `channelId`
-                // is the dictation's own. Left as the mirror's channel, the extension finds no
-                // such channel and answers "Claude Code isn't running in this session".
-                if dict["sessionChannelId"] as? String == own { dict["sessionChannelId"] = live }
                 // `generate_session_title` carries the channel INSIDE
                 // `request` rather than on the envelope (measured: the
                 // extension answered `Channel not found: <mirror channel>`
@@ -4129,6 +4125,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     request["channelId"] = live
                     dict["request"] = request
                 }
+            }
+            // `start_speech_to_text` names the session in `sessionChannelId`, which from a mirror
+            // is its own channel, or the id its pending `launch_claude` will carry (swallowed while
+            // a channel is live). Left as is, the extension answers "Claude Code isn't running".
+            if mirrorKey != nil, liveChannelOpen, let live = channelId, dict["sessionChannelId"] is String {
+                dict["sessionChannelId"] = live
             }
             if let requestId = dict["requestId"] as? String, msgType == "request", !mirrors.isEmpty {
                 requestOwners[requestId] = mirrorKey.map { .mirror($0) } ?? .primary
