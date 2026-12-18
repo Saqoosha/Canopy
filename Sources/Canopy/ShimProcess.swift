@@ -4126,6 +4126,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     dict["request"] = request
                 }
             }
+            // `start_speech_to_text` names the session in `sessionChannelId`: the sender's own
+            // channel, or the id its pending `launch_claude` will carry (swallowed while a channel
+            // is live). Left as is, the extension answers "Claude Code isn't running".
+            if let live = channelId, let sid = dict["sessionChannelId"] as? String, sid != live,
+               sid == own || (!mirrors.isEmpty && liveChannelOpen) {
+                dict["sessionChannelId"] = live
+            }
             if let requestId = dict["requestId"] as? String, msgType == "request", !mirrors.isEmpty {
                 requestOwners[requestId] = mirrorKey.map { .mirror($0) } ?? .primary
                 if let mirrorKey, let sender, Self.takesRemoteMcpAuth(sender),
