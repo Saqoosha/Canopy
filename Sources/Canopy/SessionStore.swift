@@ -2559,6 +2559,7 @@ final class SessionStore {
         session.isThinking = false
         session.isAsking = false
         session.isWaiting = false
+        session.todo = nil
         session.lastFatalError = nil
         session.status = isPaned ? .spawning : .dormant
         session.restartGeneration += 1

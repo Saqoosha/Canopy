@@ -675,7 +675,7 @@ async function withUsageNote($, e, r) {
   }
 }
 
-// Without it the model does not reach for the tool: it is deferred, and nothing else names it.
+// Without it the model does not reach for the tool.
 export const TODO_NOTE = 'Canopy shows your todo list to the user as a progress card above the message box. '
   + 'For work with three or more distinct steps, load TodoWrite with ToolSearch if needed, write the list before you start, '
   + 'and update it as each step starts and finishes, leaving no finished work unmarked at the end. '

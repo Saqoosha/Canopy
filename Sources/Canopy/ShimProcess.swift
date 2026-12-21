@@ -770,6 +770,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private(set) var isWorking = false {
         didSet {
             if oldValue, !isWorking { quietSince = Date() }
+            if oldValue != isWorking, !todoTracker.items.isEmpty { sendToWebView(todoTracker.frame(working: isWorking)) }
             // When Claude starts a new round (user submitted), clear any
             // outstanding AskUserQuestion asking state — the user already
             // responded, we're back to thinking.
@@ -2632,8 +2633,20 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private var pendingPermissionRequestOrder: [String] = []
     /// The question of an AskUserQuestion seen in the assistant stream before its request arrives.
     private var streamAskLine: String?
-    /// The turn in flight has called `TodoWrite` (`TodoProgress.afterTurn`).
-    private var turnWroteTodo = false
+    private var todoTracker = TodoTracker() {
+        didSet {
+            guard todoTracker.items != oldValue.items else { return }
+            boundSession?.todo = todoTracker.progress
+            sendToWebView(todoTracker.frame(working: isWorking))
+        }
+    }
+
+    /// A page that just loaded the conversation has no card yet, and a shim that
+    /// just resumed it has no list.
+    private func syncTodo(replayed messages: [[String: Any]]) {
+        if !todoTracker.hasObserved { todoTracker = .replaying(messages, working: isWorking) }
+        if !todoTracker.items.isEmpty { sendToWebView(todoTracker.frame(working: isWorking)) }
+    }
 
     /// The bound session's `attentionLine` names a request, not a turn end.
     private var attentionLineIsRequest = false
@@ -3213,7 +3226,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         if remoteHost == nil { env["CANOPY_CONTROL_SOCK"] = DaemonPaths.current }
 
         // The CLI offers no `TodoWrite` without this (measured on 2.1.353, Opus 5.5
-        // and Haiku 5.5). `TodoCardScript` draws it.
+        // and Haiku 5.5). `TodoTracker` reads it.
         if remoteHost == nil, env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == nil {
             env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         }
@@ -4363,8 +4376,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
-        // A cleared conversation starts with no list.
-        session.todo = nil
+        // After /clear; a fork keeps its conversation.
+        if session.forkResumeOnAccountSwitch != stale { todoTracker = TodoTracker() }
         // The copy has its own id now; the next shim resumes it plainly.
         if session.forkResumeOnAccountSwitch == stale { session.forkResumeOnAccountSwitch = nil }
         // The id the CLI just reported names a transcript it is writing, so the
@@ -5981,6 +5994,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 }
             }
             if Self.changesAppliedSettings(inner) { announceSettingsChange(except: owner) }
+            if let messages = (inner["response"] as? [String: Any])?["messages"] as? [[String: Any]] { syncTodo(replayed: messages) }
             return
         }
 
@@ -7224,8 +7238,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // there is a conclusion someone has to re-derive by tracing. Clearing
         // it costs a line and removes the trace.
         bgIdleBackstopReadInFlight = false
-        boundSession?.todo = nil
-        turnWroteTodo = false
+        todoTracker = TodoTracker()
         subagentTracker = SubagentTracker()
         mirrorSubagentFilter = MirrorSubagentFilter()
         statusBarData?.subagents = []
@@ -8711,10 +8724,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
-            if case .some(let todo) = TodoProgress.update(from: ioMsg) {
-                turnWroteTodo = true
-                if boundSession?.todo != todo { boundSession?.todo = todo }
-            }
+            todoTracker.observe(ioMsg)
             // A background subagent's frames keep arriving after the main
             // turn's `result`, and only the next main `result` clears
             // `isWorking`: the session looked busy for hours, so
@@ -8722,6 +8732,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             if Self.isMainConversationMessage(ioMsg) { isWorking = true } else { lastSubagentFrameAt = Date() }
         case "user":
             if let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
+            todoTracker.observe(ioMsg)
             if let awaited = awaitedStart, Self.echoes(awaited.text, ioMsg) { confirmAwaitedStart() }
             processUserToolResults(ioMsg)
         case "result":
@@ -8775,9 +8786,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             ControlEventLog.shared.record(.turnDone, session: boundSession, state: controlStateWire,
                                           replyId: finishedControlReply, text: turn.text, addressedTo: turn.addressedTo,
                                           prompt: turnPrompt, failure: failure)
-            let todo = TodoProgress.afterTurn(boundSession?.todo, prompted: turnPrompt != nil, wroteList: turnWroteTodo)
-            if boundSession?.todo != todo { boundSession?.todo = todo }
-            turnWroteTodo = false
+            todoTracker.endTurn(failed: failure != nil)
             turnPrompt = nil
             turnAssistantError = nil
         default:

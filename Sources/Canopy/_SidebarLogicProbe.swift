@@ -10713,6 +10713,7 @@ enum SidebarLogicProbe {
                                       title: "T", project: "p", status: .live)
             carried.attentionLine = "Bash: git push"
             carried.backgroundTaskCount = 2
+            carried.todo = TodoProgress(done: 1, total: 3, current: nil)
             wireStore._probeSeedOpenSessions([carried])
             var wireFrames: [[String: Any]] = []
             let wireClient = ControlSession(store: wireStore, isLocal: true, allowBypass: { false }) { wireFrames.append($0) }
@@ -10721,7 +10722,8 @@ enum SidebarLogicProbe {
             let wireRow = ((wireFrames.first { $0["id"] as? String == "attn-list" }?["result"] as? [String: Any])?["sessions"]
                            as? [[String: Any]])?.first { $0["resumeId"] as? String == "attn-carried" }
             record("attention line: the daemon's rows carry the line and the count",
-                   wireRow?["attentionLine"] as? String == "Bash: git push" && wireRow?["backgroundTasks"] as? Int == 2,
+                   wireRow?["attentionLine"] as? String == "Bash: git push" && wireRow?["backgroundTasks"] as? Int == 2
+                       && TodoProgress(wire: wireRow?["todo"]) == carried.todo,
                    "\(String(describing: wireRow))")
 
             // The GUI's half: an update copies the fields and clears them again; an add copies them.
@@ -10736,19 +10738,20 @@ enum SidebarLogicProbe {
                 .init(key: key, resumeId: resumeId, title: "T", project: "p",
                       cwd: FileManager.default.temporaryDirectory.path, state: "background", running: true, clients: 1,
                       lastActiveAt: 0, model: "", messageCount: 0, permissionMode: "default", accountId: nil,
-                      attentionLine: line, backgroundTasks: bg, stateSince: since)
+                      attentionLine: line, backgroundTasks: bg, stateSince: since,
+                      todo: bg > 0 ? TodoProgress(done: bg, total: 9, current: nil) : nil)
             }
             guiStore.applyDaemonSessions([guiRow(key: "AK", resumeId: "attn-gui", line: "x", bg: 2, since: 1_000)])
-            let copied = gui.attentionLine == "x" && gui.backgroundTaskCount == 2
+            let copied = gui.attentionLine == "x" && gui.backgroundTaskCount == 2 && gui.todo?.done == 2
                 && gui.daemonActivitySince == Date(timeIntervalSince1970: 1_000)
             guiStore.applyDaemonSessions([guiRow(key: "AK", resumeId: "attn-gui", line: nil, bg: 0, since: nil)])
             record("attention line: the GUI copies the fields on an update and clears them again",
-                   copied && gui.attentionLine == nil && gui.backgroundTaskCount == 0 && gui.daemonActivitySince == nil)
+                   copied && gui.attentionLine == nil && gui.todo == nil && gui.backgroundTaskCount == 0 && gui.daemonActivitySince == nil)
             guiStore.applyDaemonSessions([guiRow(key: "AK", resumeId: "attn-gui", line: nil, bg: 0, since: nil),
                                           guiRow(key: "NEW", resumeId: "attn-new", line: "y", bg: 3, since: 2_000)])
             let added = guiStore.openSessions.first { $0.resumeId == "attn-new" }
             record("attention line: a session the GUI adds keeps the fields",
-                   added?.attentionLine == "y" && added?.backgroundTaskCount == 3
+                   added?.attentionLine == "y" && added?.backgroundTaskCount == 3 && added?.todo?.done == 3
                        && added?.daemonActivitySince == Date(timeIntervalSince1970: 2_000),
                    "\(String(describing: added?.attentionLine)) \(String(describing: added?.backgroundTaskCount))")
         }

@@ -162,24 +162,58 @@ enum JobLogicProbe {
                JobDisplay.secondLine(.asking, jobs: [stalled], attentionLine: "Bash: make") == "Bash: make", "")
         record("ship: an idle row with a stall shows the count",
                JobDisplay.secondLine(.idle, jobs: [stalled], attentionLine: nil) == "stalled at 680/1077", "")
-        let todoFrame: (Any, [String]) -> [String: Any] = { parent, states in
+        func todoFrame(_ states: [String], parent: Any = NSNull()) -> [String: Any] {
             ["type": "assistant", "parent_tool_use_id": parent, "message": ["content": [[
                 "type": "tool_use", "name": "TodoWrite",
                 "input": ["todos": states.enumerated().map { ["content": "step \($0.offset)", "status": $0.element] }],
             ]]]]
         }
+        func todoPrompt(_ content: Any) -> [String: Any] { ["type": "user", "message": ["role": "user", "content": content]] }
+        func todoAfter(failed: Bool = false, _ frames: [[String: Any]]) -> TodoProgress? {
+            var tracker = TodoTracker()
+            tracker.observe(todoPrompt("go"))
+            tracker.observe(todoFrame(["completed", "in_progress", "pending"]))
+            tracker.endTurn(failed: false)
+            frames.forEach { tracker.observe($0) }
+            tracker.endTurn(failed: failed)
+            return tracker.progress
+        }
         let halfway = TodoProgress(done: 1, total: 3, current: "step 1")
-        record("todo: a list in progress counts and names its step",
-               TodoProgress.update(from: todoFrame(NSNull(), ["completed", "in_progress", "pending"])) == .some(halfway), "")
-        record("todo: a finished list clears", TodoProgress.update(from: todoFrame(NSNull(), ["completed"])) == .some(nil), "")
+        record("todo: a turn nobody prompted keeps the list", todoAfter([]) == halfway, "")
+        record("todo: a finished list clears", todoAfter([todoFrame(["completed"])]) == nil, "")
+        record("todo: an emptied list clears", todoAfter([todoFrame([])]) == nil, "")
         record("todo: a subagent's list is not the session's",
-               TodoProgress.update(from: todoFrame("toolu_1", ["pending"])) == .none, "")
-        record("todo: a prompted turn that wrote no list ends the old one",
-               TodoProgress.afterTurn(halfway, prompted: true, wroteList: false) == nil, "")
-        record("todo: a turn that wrote it, or one nobody prompted, keeps it",
-               TodoProgress.afterTurn(halfway, prompted: true, wroteList: true) == halfway
-                   && TodoProgress.afterTurn(halfway, prompted: false, wroteList: false) == halfway, "")
-        record("todo: progress survives the wire", TodoProgress(wire: halfway.wire) == halfway, "")
+               todoAfter([todoFrame(["pending"], parent: "toolu_1")]) == halfway, "")
+        record("todo: a prompted turn that wrote no list ends the old one", todoAfter([todoPrompt("next")]) == nil, "")
+        record("todo: a slash command or a bare image counts as a prompt",
+               todoAfter([todoPrompt("<command-message>x</command-message>")]) == nil
+                   && todoAfter([todoPrompt([["type": "image"]])]) == nil, "")
+        record("todo: a tool result is not a prompt", todoAfter([todoPrompt([["type": "tool_result"]])]) == halfway, "")
+        record("todo: a prompt sent while the list was being worked on keeps it",
+               todoAfter([todoFrame(["in_progress"]), todoPrompt("also")]) == TodoProgress(done: 0, total: 1, current: "step 0"), "")
+        record("todo: a failed or stopped turn keeps the list",
+               todoAfter(failed: true, [todoPrompt("next")]) == halfway
+                   && todoAfter([todoPrompt("next"), todoPrompt("[Request interrupted by user]")]) == halfway, "")
+        let replay = [todoPrompt("go"), todoFrame(["completed", "in_progress", "pending"])]
+        record("todo: a replay rebuilds a list that still stands", TodoTracker.replaying(replay, working: false).progress == halfway, "")
+        record("todo: a replay drops one a later turn left behind",
+               TodoTracker.replaying(replay + [todoPrompt("next")], working: false).progress == nil
+                   && TodoTracker.replaying(replay + [todoPrompt("next")], working: true).progress == halfway, "")
+        record("todo: progress survives the wire, and a finished count is refused",
+               TodoProgress(wire: halfway.wire) == halfway && TodoProgress(wire: ["done": 3, "total": 3]) == nil, "")
+        let todoShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+        let todoSession = OpenSession(origin: .local(FileManager.default.temporaryDirectory), resumeId: "todo-probe",
+                                      title: "T", project: "p", status: .live)
+        todoShim.boundSession = todoSession
+        func feed(_ io: [String: Any]) {
+            todoShim.trackWorkingState(["type": "from-extension", "message": ["type": "io_message", "message": io] as [String: Any]])
+        }
+        let todoResult: [String: Any] = ["type": "result", "subtype": "success", "result": "ok"]
+        [todoPrompt("go"), todoFrame(["completed", "in_progress", "pending"]), todoResult].forEach(feed)
+        let kept = todoSession.todo
+        [todoPrompt("next"), todoResult].forEach(feed)
+        record("todo: the shim writes the row's progress and ends it with the turn",
+               kept == halfway && todoSession.todo == nil, "")
         record("ship: an unread row shows its line", JobDisplay.secondLine(.unread, jobs: [], attentionLine: "done") == "done", "")
         record("ship: an idle row shows nothing", JobDisplay.secondLine(.idle, jobs: [], attentionLine: "x") == nil, "")
         let empty = JobSnapshot(label: "IG", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)
