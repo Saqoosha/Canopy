@@ -1,11 +1,12 @@
 import Foundation
 
-/// Puts `Read` images back into a replayed conversation. From CC 2.1.353 the
-/// extension drops them from every replay (it draws nothing for them), and
+/// Puts `Read` images back into a replayed conversation. The extension drops
+/// them (seen in CC 2.1.353), since it draws nothing for them, and
 /// `ImagePreviewScript`'s thumbnails need them. The transcript still has them.
+/// `read-images.js` in the shim does the same for a live result.
 enum ReplayImages {
-    /// The `Read` calls in `messages` whose result is a list with no image: a
-    /// text file's result is a string, so these are the stripped ones.
+    /// The `Read` calls in `messages` whose result is a list with no image. A
+    /// text file's result is a string; a PDF's is a list too, and finds nothing.
     static func strippedReads(_ messages: [[String: Any]]) -> Set<String> {
         var reads = Set<String>(), stripped = Set<String>()
         for message in messages {
@@ -26,32 +27,59 @@ enum ReplayImages {
         return stripped
     }
 
-    /// The image items of the wanted results. Only lines naming a wanted id are
-    /// parsed; the rest of a large transcript is just scanned.
-    static func images(for wanted: Set<String>, in transcript: Data) -> [String: [[String: Any]]] {
+    /// The image items of the wanted results. Read from the end, where a replay's
+    /// newest page is, and only as far back as the oldest wanted result. The CLI
+    /// writes each tool result as its own `user` line, so a line's first id decides.
+    static func images(for wanted: Set<String>, in transcript: Data, window: Int = 4 << 20) -> [String: [[String: Any]]] {
         var found: [String: [[String: Any]]] = [:]
-        let key = Array("\"tool_use_id\":\"".utf8)
+        var remaining = wanted
         transcript.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress else { return }
-            var start = 0
-            while start < raw.count, found.count < wanted.count {
-                let newline = memchr(base + start, 0x0A, raw.count - start)
-                let end = newline.map { base.distance(to: UnsafeRawPointer($0)) } ?? raw.count
-                defer { start = end + 1 }
-                guard let hit = memmem(base + start, end - start, key, key.count) else { continue }
-                let idStart = base.distance(to: UnsafeRawPointer(hit)) + key.count
-                guard let quote = memchr(base + idStart, 0x22, end - idStart) else { continue }
-                let id = String(decoding: raw[idStart..<base.distance(to: UnsafeRawPointer(quote))], as: UTF8.self)
-                guard wanted.contains(id), found[id] == nil,
-                      let line = try? JSONSerialization.jsonObject(with: Data(raw[start..<end])) as? [String: Any]
-                else { continue }
-                for block in blocks(line) where block["tool_use_id"] as? String == id {
-                    let items = (block["content"] as? [[String: Any]])?.filter { $0["type"] as? String == "image" } ?? []
-                    if !items.isEmpty { found[id] = items }
+            func index(of byte: Int32, from: Int, to: Int) -> Int? {
+                memchr(base + from, byte, to - from).map { base.distance(to: UnsafeRawPointer($0)) }
+            }
+            var end = raw.count
+            var span = window
+            while end > 0, !remaining.isEmpty {
+                // Whole lines only: the window starts after its first newline, and grows when it has none.
+                var start = max(0, end - span)
+                if start > 0 {
+                    guard let newline = index(of: 0x0A, from: start, to: end), newline + 1 < end else {
+                        span *= 2
+                        continue
+                    }
+                    start = newline + 1
                 }
+                var line = start
+                while line < end, !remaining.isEmpty {
+                    let next = index(of: 0x0A, from: line, to: end) ?? end
+                    if let (id, items) = result(in: raw[line..<next], wanted: remaining) {
+                        remaining.remove(id)
+                        if !items.isEmpty { found[id] = items }
+                    }
+                    line = next + 1
+                }
+                end = start
+                span = window
             }
         }
         return found
+    }
+
+    private static let idKey = Array("\"tool_use_id\":\"".utf8)
+
+    /// The wanted result a transcript line holds, with its images (none for a PDF).
+    private static func result(in line: Slice<UnsafeRawBufferPointer>, wanted: Set<String>) -> (String, [[String: Any]])? {
+        let bytes = UnsafeRawBufferPointer(rebasing: line)
+        guard let base = bytes.baseAddress, let hit = memmem(base, bytes.count, idKey, idKey.count) else { return nil }
+        let idStart = base.distance(to: UnsafeRawPointer(hit)) + idKey.count
+        guard let quote = memchr(base + idStart, 0x22, bytes.count - idStart) else { return nil }
+        let id = String(decoding: bytes[idStart..<base.distance(to: UnsafeRawPointer(quote))], as: UTF8.self)
+        guard wanted.contains(id),
+              let entry = try? JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any],
+              entry["type"] as? String == "user",
+              let block = blocks(entry).first(where: { $0["tool_use_id"] as? String == id }) else { return nil }
+        return (id, (block["content"] as? [[String: Any]])?.filter { $0["type"] as? String == "image" } ?? [])
     }
 
     static func restoring(_ messages: [[String: Any]], images: [String: [[String: Any]]]) -> [[String: Any]] {
