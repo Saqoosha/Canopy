@@ -1009,6 +1009,12 @@ private struct SidebarRowView: View {
         return s.jobs
     }
 
+    /// Takes the elapsed time's place while the session works through a list.
+    private var shownTodo: TodoProgress? {
+        guard case .open(let s) = row, SessionActivity.of(s, isUnread: isUnread) == .working else { return nil }
+        return s.todo
+    }
+
     private var rowContent: some View {
         HStack(spacing: 8) {
             iconView
@@ -1199,6 +1205,12 @@ private struct SidebarRowView: View {
                 .help(JobDisplay.help(jobs, now: context.date))
             }
             .fixedSize()
+        } else if let todo = shownTodo {
+            Text(todo.label)
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .help(todo.current ?? "Todo \(todo.label)")
         } else if let activitySince {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 Text(ActivityClock.elapsed(since: activitySince, now: context.date))

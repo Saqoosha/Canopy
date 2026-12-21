@@ -2632,6 +2632,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private var pendingPermissionRequestOrder: [String] = []
     /// The question of an AskUserQuestion seen in the assistant stream before its request arrives.
     private var streamAskLine: String?
+    /// The turn in flight has called `TodoWrite` (`TodoProgress.afterTurn`).
+    private var turnWroteTodo = false
+
     /// The bound session's `attentionLine` names a request, not a turn end.
     private var attentionLineIsRequest = false
 
@@ -3208,6 +3211,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
         // So a skill's canopyctl reaches the daemon this session belongs to, Debug or Release.
         if remoteHost == nil { env["CANOPY_CONTROL_SOCK"] = DaemonPaths.current }
+
+        // The CLI offers no `TodoWrite` without this (measured on 2.1.353, Opus 5.5
+        // and Haiku 5.5). `TodoCardScript` draws it.
+        if remoteHost == nil, env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == nil {
+            env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+        }
 
         if Self.setsCoordinatorEnv(local: remoteHost == nil, coordinator: boundSession?.coordinatorMode == true,
                                    resumesTranscript: resumeIdIsExistingTranscript) {
@@ -4354,6 +4363,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
+        // A cleared conversation starts with no list.
+        session.todo = nil
         // The copy has its own id now; the next shim resumes it plainly.
         if session.forkResumeOnAccountSwitch == stale { session.forkResumeOnAccountSwitch = nil }
         // The id the CLI just reported names a transcript it is writing, so the
@@ -7213,6 +7224,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // there is a conclusion someone has to re-derive by tracing. Clearing
         // it costs a line and removes the trace.
         bgIdleBackstopReadInFlight = false
+        boundSession?.todo = nil
+        turnWroteTodo = false
         subagentTracker = SubagentTracker()
         mirrorSubagentFilter = MirrorSubagentFilter()
         statusBarData?.subagents = []
@@ -8698,6 +8711,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
+            if case .some(let todo) = TodoProgress.update(from: ioMsg) {
+                turnWroteTodo = true
+                if boundSession?.todo != todo { boundSession?.todo = todo }
+            }
             // A background subagent's frames keep arriving after the main
             // turn's `result`, and only the next main `result` clears
             // `isWorking`: the session looked busy for hours, so
@@ -8758,6 +8775,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             ControlEventLog.shared.record(.turnDone, session: boundSession, state: controlStateWire,
                                           replyId: finishedControlReply, text: turn.text, addressedTo: turn.addressedTo,
                                           prompt: turnPrompt, failure: failure)
+            let todo = TodoProgress.afterTurn(boundSession?.todo, prompted: turnPrompt != nil, wroteList: turnWroteTodo)
+            if boundSession?.todo != todo { boundSession?.todo = todo }
+            turnWroteTodo = false
             turnPrompt = nil
             turnAssistantError = nil
         default:

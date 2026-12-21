@@ -206,6 +206,10 @@ final class OpenSession: Identifiable, Hashable {
     /// it from `session_state`.
     var jobs: [JobSnapshot] = []
 
+    /// The unfinished todo list's progress; nil without one. Written by the
+    /// shim; the GUI copies it from `session_state`.
+    var todo: TodoProgress?
+
     /// A mirror's peer name as its home Mac's roster reports it. The local
     /// `PeerNameStore` cannot see it: the CLI runs on the other Mac.
     var mirrorPeerName: String?

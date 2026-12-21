@@ -355,6 +355,8 @@ enum ControlProtocol {
         /// `OpenSession.jobs`, the registered jobs' progress; absent on the wire while empty.
         /// `job`, the headline, goes along for a reader older than the list.
         let jobs: [JobSnapshot]
+        /// `OpenSession.todo`; absent on the wire while nil.
+        let todo: TodoProgress?
 
         var wire: [String: Any] {
             var dict: [String: Any] = [
@@ -370,13 +372,14 @@ enum ControlProtocol {
             if let stateSince { dict["stateSince"] = stateSince }
             if !jobs.isEmpty { dict["jobs"] = jobs.map(\.wire) }
             if let job = JobDisplay.headline(jobs) { dict["job"] = job.wire }
+            if let todo { dict["todo"] = todo.wire }
             return dict
         }
 
         init(key: String?, resumeId: String, title: String, project: String, cwd: String, state: String,
              running: Bool, clients: Int, lastActiveAt: Double, model: String, messageCount: Int,
              permissionMode: String, accountId: String?, moveCount: Int = 0, attentionLine: String? = nil,
-             backgroundTasks: Int = 0, stateSince: Double? = nil, jobs: [JobSnapshot] = []) {
+             backgroundTasks: Int = 0, stateSince: Double? = nil, jobs: [JobSnapshot] = [], todo: TodoProgress? = nil) {
             self.key = key
             self.resumeId = resumeId
             self.title = title
@@ -395,6 +398,7 @@ enum ControlProtocol {
             self.backgroundTasks = backgroundTasks
             self.stateSince = stateSince
             self.jobs = jobs
+            self.todo = todo
         }
 
         init?(wire: [String: Any]) {
@@ -410,7 +414,7 @@ enum ControlProtocol {
                       attentionLine: wire["attentionLine"] as? String,
                       backgroundTasks: wire["backgroundTasks"] as? Int ?? 0,
                       stateSince: (wire["stateSince"] as? NSNumber)?.doubleValue,
-                      jobs: JobSnapshot.list(wire: wire))
+                      jobs: JobSnapshot.list(wire: wire), todo: TodoProgress(wire: wire["todo"]))
         }
     }
 

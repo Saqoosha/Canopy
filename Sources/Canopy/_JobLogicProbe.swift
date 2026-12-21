@@ -162,6 +162,24 @@ enum JobLogicProbe {
                JobDisplay.secondLine(.asking, jobs: [stalled], attentionLine: "Bash: make") == "Bash: make", "")
         record("ship: an idle row with a stall shows the count",
                JobDisplay.secondLine(.idle, jobs: [stalled], attentionLine: nil) == "stalled at 680/1077", "")
+        let todoFrame: (Any, [String]) -> [String: Any] = { parent, states in
+            ["type": "assistant", "parent_tool_use_id": parent, "message": ["content": [[
+                "type": "tool_use", "name": "TodoWrite",
+                "input": ["todos": states.enumerated().map { ["content": "step \($0.offset)", "status": $0.element] }],
+            ]]]]
+        }
+        let halfway = TodoProgress(done: 1, total: 3, current: "step 1")
+        record("todo: a list in progress counts and names its step",
+               TodoProgress.update(from: todoFrame(NSNull(), ["completed", "in_progress", "pending"])) == .some(halfway), "")
+        record("todo: a finished list clears", TodoProgress.update(from: todoFrame(NSNull(), ["completed"])) == .some(nil), "")
+        record("todo: a subagent's list is not the session's",
+               TodoProgress.update(from: todoFrame("toolu_1", ["pending"])) == .none, "")
+        record("todo: a prompted turn that wrote no list ends the old one",
+               TodoProgress.afterTurn(halfway, prompted: true, wroteList: false) == nil, "")
+        record("todo: a turn that wrote it, or one nobody prompted, keeps it",
+               TodoProgress.afterTurn(halfway, prompted: true, wroteList: true) == halfway
+                   && TodoProgress.afterTurn(halfway, prompted: false, wroteList: false) == halfway, "")
+        record("todo: progress survives the wire", TodoProgress(wire: halfway.wire) == halfway, "")
         record("ship: an unread row shows its line", JobDisplay.secondLine(.unread, jobs: [], attentionLine: "done") == "done", "")
         record("ship: an idle row shows nothing", JobDisplay.secondLine(.idle, jobs: [], attentionLine: "x") == nil, "")
         let empty = JobSnapshot(label: "IG", done: 0, total: 0, etaAt: nil, state: .measuring, stalledSince: nil)
