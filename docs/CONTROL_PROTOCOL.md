@@ -82,6 +82,7 @@ An open row, here and in `session_state`, may also carry:
 | `stateSince` | Unix seconds when the session entered its current status group: Needs you, Working, or Idle (which includes Done · unseen) |
 | `jobs` | The registered long jobs (`job_watch`), in registration order. Each: `label`, `done`, `total`, `state` (`measuring`, `running`, `stalled`, `unknown`, `done`), and while known `etaAt` (unix seconds), `stalledSince` (unix seconds), `note` (why a reading is missing), `id` (absent for the job registered without one), `uncounted` (true for a job without a probe) and `startedAt` (unix seconds). Absent while no job is registered |
 | `job` | One of `jobs`, for a reader that shows one: a stalled job, else the earliest `etaAt`, else one measuring or uncounted, else one whose probe fails, else a done one. Absent while no job is registered |
+| `todo` | Progress through the session's todo list: `done`, `total`, and `current` (the step in progress, cut at 120 characters) while there is one. Absent without an unfinished list |
 
 `scope: "recent"` lists past sessions, most recently active first. These are
 the rows `open_session`'s `resumeSessionId` continues. Without filters it

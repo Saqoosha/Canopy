@@ -957,7 +957,7 @@ final class ControlSession {
                 moveCount: session.moveCount, attentionLine: session.attentionLine,
                 backgroundTasks: session.backgroundTaskCount,
                 stateSince: store.activityStamps[session.id]?.since.timeIntervalSince1970,
-                jobs: session.jobs)
+                jobs: session.jobs, todo: session.todo)
         }
     }
 

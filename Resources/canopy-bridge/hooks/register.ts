@@ -675,12 +675,24 @@ async function withUsageNote($, e, r) {
   }
 }
 
+// Without it the model does not reach for the tool.
+export const TODO_NOTE = 'Canopy shows your todo list to the user as a progress card above the message box. '
+  + 'For work with three or more distinct steps, load TodoWrite with ToolSearch if needed, write the list before you start, '
+  + 'and update it as each step starts and finishes, leaving no finished work unmarked at the end. '
+  + 'Write the items in the language you reply in. Skip it for questions and small tasks, and do not mention the list in your replies.'
+
 // The worktree this module is re-entering after a removal that did not happen.
 let reentering
 // Set when entering failed: the CLI is in the main checkout while Canopy shows the worktree.
 let blocked
 
 export function register(on) {
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    if (!e.tools?.includes('TodoWrite')) return r
+    return { ...r, sections: [...r.sections, { id: 'canopy-bridge:todo', text: TODO_NOTE, scope: 'session' }] }
+  })
+
   on('session.measure', async ($, e, next) => {
     const r = await next(e)
     if (e.changed?.includes('context') && e.context) {

@@ -1903,6 +1903,7 @@ final class SessionStore {
             if row.attentionLine != session.attentionLine { session.attentionLine = row.attentionLine }
             if row.backgroundTasks != session.backgroundTaskCount { session.backgroundTaskCount = row.backgroundTasks }
             if row.jobs != session.jobs { session.jobs = row.jobs }
+            if row.todo != session.todo { session.todo = row.todo }
             session.applyDaemonActivitySince(row.stateSince)
             if !row.model.isEmpty { session.statusBar.model = row.model }
             if let mode = PermissionMode(rawValue: row.permissionMode), mode != session.permissionMode {
@@ -1934,9 +1935,14 @@ final class SessionStore {
             session.daemonKey = key
             session.moveCount = row.moveCount
             if key != nil {
+                let activity = RosterSnapshot.activity(fromWireState: row.state)
+                session.isThinking = activity == .working
+                session.isAsking = activity == .asking
+                session.isWaiting = activity == .background
                 session.attentionLine = row.attentionLine
                 session.backgroundTaskCount = row.backgroundTasks
                 session.jobs = row.jobs
+                session.todo = row.todo
                 session.applyDaemonActivitySince(row.stateSince)
             }
             openSessions.append(session)
@@ -1963,6 +1969,7 @@ final class SessionStore {
             session.backgroundTaskCount = 0
             session.attentionLine = nil
             session.jobs = []
+            session.todo = nil
             session.daemonActivitySince = nil
         }
         for row in plan.stoppedAdds where !row.cwd.isEmpty && !openSessions.contains(where: { $0.resumeId == row.resumeId }) {
@@ -2556,6 +2563,7 @@ final class SessionStore {
         session.isThinking = false
         session.isAsking = false
         session.isWaiting = false
+        session.todo = nil
         session.lastFatalError = nil
         session.status = isPaned ? .spawning : .dormant
         session.restartGeneration += 1

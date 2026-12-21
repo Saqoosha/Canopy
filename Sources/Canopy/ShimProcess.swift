@@ -770,6 +770,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private(set) var isWorking = false {
         didSet {
             if oldValue, !isWorking { quietSince = Date() }
+            if oldValue != isWorking, !todoTracker.items.isEmpty { sendToWebView(todoTracker.frame(working: isWorking)) }
             // When Claude starts a new round (user submitted), clear any
             // outstanding AskUserQuestion asking state — the user already
             // responded, we're back to thinking.
@@ -2632,6 +2633,31 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     private var pendingPermissionRequestOrder: [String] = []
     /// The question of an AskUserQuestion seen in the assistant stream before its request arrives.
     private var streamAskLine: String?
+    private var todoTracker = TodoTracker() {
+        didSet {
+            guard todoTracker.items != oldValue.items else { return }
+            boundSession?.todo = todoTracker.progress
+            sendToWebView(todoTracker.frame(working: isWorking))
+        }
+    }
+
+    /// The `get_session_request`s in flight that load this conversation from its end.
+    private var openingReplayIds: Set<String> = []
+
+    /// Not an older page (`before`), another session, or a subagent's transcript.
+    nonisolated static func opensConversation(_ request: [String: Any]?, sessionId: String?) -> Bool {
+        guard let request, let sessionId else { return false }
+        return request["type"] as? String == "get_session_request" && !(request["before"] is String)
+            && request["sessionId"] as? String == sessionId
+    }
+
+    /// A page that just loaded the conversation has no card yet, and a shim that
+    /// just resumed it has no list.
+    private func syncTodo(replayed messages: [[String: Any]]) {
+        if !todoTracker.isSettled { todoTracker = .replaying(messages, working: isWorking) }
+        if !todoTracker.items.isEmpty { sendToWebView(todoTracker.frame(working: isWorking)) }
+    }
+
     /// The bound session's `attentionLine` names a request, not a turn end.
     private var attentionLineIsRequest = false
 
@@ -3208,6 +3234,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
 
         // So a skill's canopyctl reaches the daemon this session belongs to, Debug or Release.
         if remoteHost == nil { env["CANOPY_CONTROL_SOCK"] = DaemonPaths.current }
+
+        // The CLI offers no `TodoWrite` without this (measured on 2.1.353, Opus 5.5
+        // and Haiku 5.5). `TodoTracker` reads it.
+        if remoteHost == nil, env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == nil {
+            env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+        }
 
         if Self.setsCoordinatorEnv(local: remoteHost == nil, coordinator: boundSession?.coordinatorMode == true,
                                    resumesTranscript: resumeIdIsExistingTranscript) {
@@ -4074,10 +4106,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     for frame in Self.launchStateReplay(launchStateRequests, live: live, to: cid) {
                         post(frame, to: sender)
                     }
+                    if !todoTracker.items.isEmpty { post(todoTracker.frame(working: isWorking), to: sender) }
                 }
                 return
             }
             liveChannelOpen = true
+            // A launch with no `resume` is a new conversation.
+            if !(dict["resume"] is String) { todoTracker = TodoTracker() }
             logger.notice("[mirror] launch_claude forwarded from \(mirrorKey == nil ? "primary" : "mirror", privacy: .public): channel \(cid, privacy: .public) is now live")
             // fall through: the existing intercept below assigns `channelId`
         } else {
@@ -4132,6 +4167,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             if let live = channelId, let sid = dict["sessionChannelId"] as? String, sid != live,
                sid == own || (!mirrors.isEmpty && liveChannelOpen) {
                 dict["sessionChannelId"] = live
+            }
+            if let requestId = dict["requestId"] as? String, msgType == "request",
+               Self.opensConversation(dict["request"] as? [String: Any], sessionId: activeSessionId ?? boundSession?.resumeId) {
+                openingReplayIds.insert(requestId)
             }
             if let requestId = dict["requestId"] as? String, msgType == "request", !mirrors.isEmpty {
                 requestOwners[requestId] = mirrorKey.map { .mirror($0) } ?? .primary
@@ -5932,6 +5971,14 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             }
         }
 
+        if let inner = payload["message"] as? [String: Any], inner["type"] as? String == "response",
+           let requestId = inner["requestId"] as? String,
+           openingReplayIds.remove(requestId) != nil || requestId.hasPrefix(Self.mirrorPrefetchPrefix),
+           let messages = (inner["response"] as? [String: Any])?["messages"] as? [[String: Any]]
+        {
+            syncTodo(replayed: messages)
+        }
+
         // A response goes only to the webview that asked. Broadcasting it
         // makes every other webview log `No handler for response`; the
         // extension does the same for a stray second `response` from a
@@ -7213,6 +7260,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // there is a conclusion someone has to re-derive by tracing. Clearing
         // it costs a line and removes the trace.
         bgIdleBackstopReadInFlight = false
+        todoTracker = TodoTracker()
         subagentTracker = SubagentTracker()
         mirrorSubagentFilter = MirrorSubagentFilter()
         statusBarData?.subagents = []
@@ -8698,13 +8746,18 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
+            todoTracker.observe(ioMsg)
             // A background subagent's frames keep arriving after the main
             // turn's `result`, and only the next main `result` clears
             // `isWorking`: the session looked busy for hours, so
             // send_message stayed queued (CLI 2.1.345, measured).
             if Self.isMainConversationMessage(ioMsg) { isWorking = true } else { lastSubagentFrameAt = Date() }
+        case "conversation_reset":
+            // `/clear` (CC 2.1.353).
+            todoTracker = TodoTracker()
         case "user":
             if let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
+            todoTracker.observe(ioMsg)
             if let awaited = awaitedStart, Self.echoes(awaited.text, ioMsg) { confirmAwaitedStart() }
             processUserToolResults(ioMsg)
         case "result":
@@ -8758,6 +8811,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             ControlEventLog.shared.record(.turnDone, session: boundSession, state: controlStateWire,
                                           replyId: finishedControlReply, text: turn.text, addressedTo: turn.addressedTo,
                                           prompt: turnPrompt, failure: failure)
+            todoTracker.endTurn(failed: failure != nil)
             turnPrompt = nil
             turnAssistantError = nil
         default:
