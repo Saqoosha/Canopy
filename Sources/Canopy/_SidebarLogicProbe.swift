@@ -16266,6 +16266,36 @@ enum SidebarLogicProbe {
                    source(ShimProcess.deferringReadImagesForMirror(replay("mcp__browser__screenshot")) { other[$0] = $1 })?["data"] as? String == pixel && other.isEmpty)
         }
 
+        // Read images the extension strips from a replay come back from the transcript.
+        do {
+            func call(_ id: String, _ name: String = "Read") -> [String: Any] {
+                ["type": "assistant", "message": ["content": [["type": "tool_use", "id": id, "name": name]]]]
+            }
+            func result(_ id: String, _ content: Any) -> [String: Any] {
+                ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": id, "content": content]]]]
+            }
+            let image: [String: Any] = ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="]]
+            let empty = [[String: Any]]()
+            let replay = [call("img"), result("img", empty), call("txt"), result("txt", "1 line"), call("kept"), result("kept", [image]),
+                          call("shot", "mcp__browser__screenshot"), result("shot", empty), call("gone"), result("gone", empty)]
+            let wanted = ReplayImages.strippedReads(replay)
+            record("replay images: only a Read left with a list and no image is looked up", wanted == ["img", "gone"], "\(wanted)")
+            let lines = [result("other", [image]), result("txt", "1 line"), result("img", [image])]
+                .compactMap { try? JSONSerialization.data(withJSONObject: $0) }
+            let transcript = Data(lines.joined(separator: Data("\n".utf8)))
+            let images = ReplayImages.images(for: wanted, in: transcript)
+            record("replay images: the transcript gives the wanted images, its last line unterminated included",
+                   Array(images.keys) == ["img"] && images["img"]?.count == 1)
+            func items(_ index: Int, _ messages: [[String: Any]]) -> [[String: Any]]? {
+                ((messages[index]["message"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["content"] as? [[String: Any]]
+            }
+            let restored = ReplayImages.restoring(replay, images: images)
+            record("replay images: the image is back in its own result and nowhere else",
+                   (items(1, restored)?.first?["source"] as? [String: Any])?["data"] as? String == "iVBORw0KGgo="
+                       && items(5, restored)?.count == 1 && items(7, restored)?.isEmpty == true && items(9, restored)?.isEmpty == true)
+            record("replay images: an empty transcript gives nothing", ReplayImages.images(for: wanted, in: Data()).isEmpty)
+        }
+
         // Shim stdout line assembly: lines split across chunks, several per chunk, and a partial tail.
         do {
             var assembler = NDJSONLineAssembler()

@@ -5944,6 +5944,26 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return nested["message"] as? [String: Any]
     }
 
+    /// `ReplayImages`, on a response that carries a conversation. Nothing for an
+    /// SSH session, whose transcript is on the other machine.
+    private func restoringReadImages(_ payload: [String: Any]) -> [String: Any] {
+        guard var inner = payload["message"] as? [String: Any], inner["type"] as? String == "response",
+              var response = inner["response"] as? [String: Any],
+              let messages = response["messages"] as? [[String: Any]] else { return payload }
+        let wanted = ReplayImages.strippedReads(messages)
+        guard !wanted.isEmpty, let path = sessionJSONLPath(),
+              let transcript = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return payload }
+        let started = Date()
+        let images = ReplayImages.images(for: wanted, in: transcript)
+        logger.notice("replay images: restored \(images.count, privacy: .public) of \(wanted.count, privacy: .public) from \(transcript.count, privacy: .public) bytes in \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms")
+        guard !images.isEmpty else { return payload }
+        response["messages"] = ReplayImages.restoring(messages, images: images)
+        inner["response"] = response
+        var restored = payload
+        restored["message"] = inner
+        return restored
+    }
+
     private func sendToWebView(_ message: Any) {
         guard let dict = message as? [String: Any] else {
             logger.warning("sendToWebView: message is not a dictionary: \(String(describing: type(of: message)), privacy: .public)")
@@ -5954,9 +5974,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         //   Unsolicited: {type:"from-extension", message:{...}} — already wrapped
         //   Responses:   {type:"response", requestId:"...", ...} — needs wrapping
         // VSCode internally wraps ALL extension→webview messages in {type:"from-extension"}.
-        let payload: [String: Any] = dict["type"] as? String == "from-extension"
+        let payload = restoringReadImages(dict["type"] as? String == "from-extension"
             ? dict
-            : ["type": "from-extension", "message": dict] as [String: Any]
+            : ["type": "from-extension", "message": dict] as [String: Any])
 
         if let inner = payload["message"] as? [String: Any] {
             if inner["type"] as? String == "request",
