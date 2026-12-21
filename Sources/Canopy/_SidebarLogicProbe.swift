@@ -10751,7 +10751,7 @@ enum SidebarLogicProbe {
                                           guiRow(key: "NEW", resumeId: "attn-new", line: "y", bg: 3, since: 2_000)])
             let added = guiStore.openSessions.first { $0.resumeId == "attn-new" }
             record("attention line: a session the GUI adds keeps the fields",
-                   added?.attentionLine == "y" && added?.backgroundTaskCount == 3 && added?.todo?.done == 3
+                   added?.attentionLine == "y" && added?.backgroundTaskCount == 3 && added?.todo?.done == 3 && added?.isWaiting == true
                        && added?.daemonActivitySince == Date(timeIntervalSince1970: 2_000),
                    "\(String(describing: added?.attentionLine)) \(String(describing: added?.backgroundTaskCount))")
         }

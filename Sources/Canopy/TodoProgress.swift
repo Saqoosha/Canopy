@@ -48,11 +48,14 @@ struct TodoProgress: Equatable {
 struct TodoTracker: Equatable {
     /// Empty unless something is left to do.
     private(set) var items: [TodoItem] = []
-    /// A list or a prompt has been seen, so a replay has nothing to add.
-    private(set) var hasObserved = false
+    /// A list was written live or a replay was read, so another replay adds nothing.
+    private(set) var isSettled = false
     private var prompted = false
+    /// Claude replied; a local command such as `/compact` ends without it.
+    private var answered = false
     private var wroteList = false
     private var failed = false
+    private var stopped = false
 
     var progress: TodoProgress? { TodoProgress(items: items) }
 
@@ -68,36 +71,41 @@ struct TodoTracker: Equatable {
         guard !(ioMsg["parent_tool_use_id"] is String) else { return }
         switch ioMsg["type"] as? String {
         case "assistant":
-            if ioMsg["error"] is String { failed = true }
+            // The last frame decides: the CLI retries past an earlier error.
+            failed = ioMsg["error"] is String
+            if (ioMsg["message"] as? [String: Any])?["model"] as? String != "<synthetic>" { answered = true }
             guard let list = Self.writtenList(ioMsg) else { return }
-            (hasObserved, wroteList) = (true, true)
+            (isSettled, wroteList) = (true, true)
             items = TodoProgress(items: list) == nil ? [] : list
         case "user":
-            if Self.text(ioMsg).hasPrefix("[Request interrupted") { failed = true }
-            if Self.isFromUser(ioMsg) { (hasObserved, prompted) = (true, true) }
+            if Self.text(ioMsg).hasPrefix("[Request interrupted") { stopped = true }
+            if Self.isFromUser(ioMsg) { prompted = true }
         default:
             break
         }
     }
 
-    /// A turn the user started that wrote no list means Claude has moved on
+    /// A turn the user started and Claude answered without a list means Claude has moved on
     /// from the old one. One that failed or was stopped says nothing.
     mutating func endTurn(failed resultFailed: Bool) {
-        if prompted, !wroteList, !failed, !resultFailed { items = [] }
-        (prompted, wroteList, failed) = (false, false, false)
+        if prompted, answered, !wroteList, !failed, !stopped, !resultFailed { items = [] }
+        (prompted, answered, wroteList, failed, stopped) = (false, false, false, false, false)
     }
 
     /// Rebuilds the list from a replayed conversation, which has no `result`:
-    /// a turn ends where the user's next one starts.
+    /// a turn ends where the user's next one starts. `isQueuedCommand` marks a
+    /// prompt that joined the turn already running.
     static func replaying(_ messages: [[String: Any]], working: Bool) -> TodoTracker {
         var tracker = TodoTracker()
         for message in messages {
-            if message["type"] as? String == "user", !(message["parent_tool_use_id"] is String), isFromUser(message) {
+            if message["type"] as? String == "user", !(message["parent_tool_use_id"] is String), isFromUser(message),
+               message["isQueuedCommand"] as? Bool != true {
                 tracker.endTurn(failed: false)
             }
             tracker.observe(message)
         }
         if !working { tracker.endTurn(failed: false) }
+        tracker.isSettled = true
         return tracker
     }
 

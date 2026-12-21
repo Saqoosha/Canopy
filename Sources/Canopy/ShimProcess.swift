@@ -2641,10 +2641,20 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         }
     }
 
+    /// The `get_session_request`s in flight that load this conversation from its end.
+    private var openingReplayIds: Set<String> = []
+
+    /// Not an older page (`before`), another session, or a subagent's transcript.
+    nonisolated static func opensConversation(_ request: [String: Any]?, sessionId: String?) -> Bool {
+        guard let request, let sessionId else { return false }
+        return request["type"] as? String == "get_session_request" && !(request["before"] is String)
+            && request["sessionId"] as? String == sessionId
+    }
+
     /// A page that just loaded the conversation has no card yet, and a shim that
     /// just resumed it has no list.
     private func syncTodo(replayed messages: [[String: Any]]) {
-        if !todoTracker.hasObserved { todoTracker = .replaying(messages, working: isWorking) }
+        if !todoTracker.isSettled { todoTracker = .replaying(messages, working: isWorking) }
         if !todoTracker.items.isEmpty { sendToWebView(todoTracker.frame(working: isWorking)) }
     }
 
@@ -4096,10 +4106,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     for frame in Self.launchStateReplay(launchStateRequests, live: live, to: cid) {
                         post(frame, to: sender)
                     }
+                    if !todoTracker.items.isEmpty { post(todoTracker.frame(working: isWorking), to: sender) }
                 }
                 return
             }
             liveChannelOpen = true
+            // A launch with no `resume` is a new conversation.
+            if !(dict["resume"] is String) { todoTracker = TodoTracker() }
             logger.notice("[mirror] launch_claude forwarded from \(mirrorKey == nil ? "primary" : "mirror", privacy: .public): channel \(cid, privacy: .public) is now live")
             // fall through: the existing intercept below assigns `channelId`
         } else {
@@ -4154,6 +4167,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             if let live = channelId, let sid = dict["sessionChannelId"] as? String, sid != live,
                sid == own || (!mirrors.isEmpty && liveChannelOpen) {
                 dict["sessionChannelId"] = live
+            }
+            if let requestId = dict["requestId"] as? String, msgType == "request",
+               Self.opensConversation(dict["request"] as? [String: Any], sessionId: activeSessionId ?? boundSession?.resumeId) {
+                openingReplayIds.insert(requestId)
             }
             if let requestId = dict["requestId"] as? String, msgType == "request", !mirrors.isEmpty {
                 requestOwners[requestId] = mirrorKey.map { .mirror($0) } ?? .primary
@@ -4376,8 +4393,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
-        // After /clear; a fork keeps its conversation.
-        if session.forkResumeOnAccountSwitch != stale { todoTracker = TodoTracker() }
         // The copy has its own id now; the next shim resumes it plainly.
         if session.forkResumeOnAccountSwitch == stale { session.forkResumeOnAccountSwitch = nil }
         // The id the CLI just reported names a transcript it is writing, so the
@@ -5956,6 +5971,14 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             }
         }
 
+        if let inner = payload["message"] as? [String: Any], inner["type"] as? String == "response",
+           let requestId = inner["requestId"] as? String,
+           openingReplayIds.remove(requestId) != nil || requestId.hasPrefix(Self.mirrorPrefetchPrefix),
+           let messages = (inner["response"] as? [String: Any])?["messages"] as? [[String: Any]]
+        {
+            syncTodo(replayed: messages)
+        }
+
         // A response goes only to the webview that asked. Broadcasting it
         // makes every other webview log `No handler for response`; the
         // extension does the same for a stray second `response` from a
@@ -5994,7 +6017,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 }
             }
             if Self.changesAppliedSettings(inner) { announceSettingsChange(except: owner) }
-            if let messages = (inner["response"] as? [String: Any])?["messages"] as? [[String: Any]] { syncTodo(replayed: messages) }
             return
         }
 
@@ -8730,6 +8752,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             // `isWorking`: the session looked busy for hours, so
             // send_message stayed queued (CLI 2.1.345, measured).
             if Self.isMainConversationMessage(ioMsg) { isWorking = true } else { lastSubagentFrameAt = Date() }
+        case "conversation_reset":
+            // `/clear` (CC 2.1.353).
+            todoTracker = TodoTracker()
         case "user":
             if let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
             todoTracker.observe(ioMsg)

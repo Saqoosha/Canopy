@@ -79,9 +79,8 @@ enum TodoCardScript {
       // Into the block over the bottom of the conversation that holds the composer. The
       // webview pads the conversation by this block's height, card included.
       function place() {
-        const messages = document.querySelector('[class*="messagesContainer_"]');
-        let block = messages && document.querySelector('form [contenteditable]');
-        while (block && block.parentElement !== messages.parentElement) block = block.parentElement;
+        let block = document.querySelector('form [contenteditable]');
+        while (block && getComputedStyle(block).position !== 'absolute') block = block.parentElement;
         if (block && card.parentElement !== block) block.prepend(card);
       }
 

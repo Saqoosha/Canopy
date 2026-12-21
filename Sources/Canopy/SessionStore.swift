@@ -1935,6 +1935,10 @@ final class SessionStore {
             session.daemonKey = key
             session.moveCount = row.moveCount
             if key != nil {
+                let activity = RosterSnapshot.activity(fromWireState: row.state)
+                session.isThinking = activity == .working
+                session.isAsking = activity == .asking
+                session.isWaiting = activity == .background
                 session.attentionLine = row.attentionLine
                 session.backgroundTaskCount = row.backgroundTasks
                 session.jobs = row.jobs
