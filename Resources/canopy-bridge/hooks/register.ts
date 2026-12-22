@@ -341,12 +341,14 @@ async function runGrantCommand($, args) {
   const before = (await readCommands($, folder.root)).length
   if (!off && who) await learnFromHistory($, folder.root)
   const commands = await readCommands($, folder.root)
-  const deploys = commands.filter(isDeploy).filter(isShort)
+  const deploys = commands.filter(isDeploy)
+  const shown = deploys.filter(isShort)
+  const hidden = deploys.length - shown.length
   const fromHistory = commands.length - before
   const list = () => {
     const rows = Object.entries(grants).map(([id, g]) => `- ${g.name} (${id}): edits${g.deploy ? ', deploy' : ''}`)
     const known = deploys.length
-      ? `Deploys this session has run, which “deploy” allows: ${deploys.map(showCommand).join(', ')}`
+      ? `Deploys this session has run, which “deploy” allows: ${[...shown.map(showCommand), ...(hidden ? [`${hidden} too long to show`] : [])].join(', ')}`
       : 'This session has run no deploy yet, so “deploy” allows none until one runs in your turn.'
     const learned = `A member's Bash runs only the ${commands.length} command lines this session has run in your turns`
       + (fromHistory > 0 ? ` (${fromHistory} just read from the conversation so far).` : '.')
@@ -418,7 +420,7 @@ const BASH_DENIED = [
 // in the grant. Never take a line apart to compare its commands: every shell parser tried here
 // let something through (`cd <<do` ran a heredoc's `$(…)` unseen).
 
-const DEPLOY_WORD = /\b(deploy|publish|release|apply|push|upload)\b/i
+const DEPLOY_WORD = /\b(deploy|publish|release|apply|push|upload|ship|vercel|netlify)\b|--prod(uction)?\b/i
 const isDeploy = stored => DEPLOY_WORD.test(stored.split('\t').slice(1).join('\t'))
 
 // Short enough to show whole; the model has to repeat it exactly.
@@ -430,20 +432,28 @@ function showCommand(stored) {
   return `\`${stored.slice(tab + 1)}\`${dir === '.' ? '' : ` (in ${dir})`}`
 }
 
-const PLAIN_PATH = String.raw`[\w./][\w./-]*`
-const ONLY_CD = new RegExp(`^cd (${PLAIN_PATH})$`)
-const LEADING_CD = new RegExp(`^cd (${PLAIN_PATH}) && `)
+// A `cd` target that means one folder: no expansion, no option, quoted only with '…'.
+const CD_TARGET = String.raw`([\p{L}\p{N}_./@][\p{L}\p{M}\p{N}_./@+-]*|'[\p{L}\p{N}_./][^'\n]*')`
+const ONLY_CD = new RegExp(`^cd ${CD_TARGET}$`, 'u')
+const LEADING_CD = new RegExp(`^cd ${CD_TARGET} && (.*)$`, 'us')
+const unquoted = target => target.replace(/^'|'$/g, '')
+
+// After `cd /x && `: nothing that could run where the line started, had the `cd` failed or been
+// undone. Over-strict on purpose; such a line only keeps its starting folder.
+const staysThere = rest => !/[;&\n`]|\|\||\b(cd|pushd|popd|OLDPWD)\b|~-/.test(rest.replace(/\d*>&\d/g, '').replace(/&&/g, ''))
 
 // `<folder below root>\t<line>`, or undefined when the line starts outside `root`, opens with a
-// `cd` out of it, or starts nobody knows where. One that opens with an absolute `cd … &&` does
-// the same from anywhere, so it is kept as started in `root`.
+// `cd` that leaves it or is not plain, or starts nobody knows where. One that opens with an
+// absolute `cd … &&` and stays there does the same from anywhere, so it is kept as from `root`.
 function commandKey(command, root, here) {
   const line = command.trim()
-  const to = LEADING_CD.exec(line)?.[1]
-  const absoluteStart = to?.startsWith('/')
-  if (!absoluteStart && here === undefined) return undefined
+  const [, target, rest] = LEADING_CD.exec(line) ?? []
+  if (!target && /^cd\b/.test(line)) return undefined
+  const to = target && unquoted(target)
+  const anywhere = to?.startsWith('/') && staysThere(rest)
+  if (!anywhere && here === undefined) return undefined
   if (to && inside(root, absolute(here ?? '/', to, '')) === undefined) return undefined
-  const below = absoluteStart ? '' : inside(root, here)
+  const below = anywhere ? '' : inside(root, here)
   return below === undefined ? undefined : `${below || '.'}\t${line}`
 }
 
@@ -534,12 +544,15 @@ function ownersOnly(command) {
   return undefined
 }
 
-function bashDenial(command, grant, root, here, known) {
+async function bashDenial($, e, grant, root, here, known) {
+  const { command } = e
+  if (e.agentId) return 'a subagent\'s shell may be in another folder'
+  if (e.dangerouslyDisableSandbox) return 'running outside the sandbox stays with Saqoosha'
   const why = ownersOnly(command)
   if (why) return why
   // A lone `cd` only chooses where the next line starts.
   const to = ONLY_CD.exec(command)?.[1]
-  if (to && inside(root, absolute(here, to, '')) !== undefined) return undefined
+  if (to && inside(root, await resolved($, absolute(here, unquoted(to), ''))) !== undefined) return undefined
   const key = commandKey(command, root, here)
   if (!key) return `the line starts in ${here} and runs outside the session's folder ${root}`
   if (!known.includes(key)) return `${showCommand(key)} is not a line this session has run for Saqoosha; use one it has run, whole, word for word and from the same folder, or leave it for him`
@@ -582,7 +595,7 @@ async function grantedDenial($, e, grant) {
   if (e.tool === 'Bash') {
     if (typeof e.command !== 'string' || !e.command.trim()) return 'Bash names no command'
     const { root, here, why } = await readableFolder($)
-    return why ?? bashDenial(e.command, now, root, here, await readCommands($, root))
+    return why ?? await bashDenial($, e, now, root, here, await readCommands($, root))
   }
   if (e.tool === SLACK_POST) {
     const thread = permalinkThread(e.permalink)

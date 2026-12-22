@@ -515,6 +515,53 @@ test('a cd on its own may move the shell, inside the session\'s folder only', as
   }
 })
 
+test('a lone cd reaches folders with other letters or spaces, and not out through a link', async ($, on) => {
+  const at = { here: CWD }
+  engine(on, { answer: 'CHANGE_REQUEST RELATED', at })
+  await allowed($)
+  const run = command => $.tool.call({ tool: 'Bash', command })
+  for (const command of ['cd 案件/site', "cd 'my site'", `cd '${CWD}/my site'`, 'cd @scope/a+b']) expect(denied(await run(command))).toBe(false)
+  for (const command of ['cd uplink', "cd '../other'", "cd '-'", "cd 'a' 'b'", 'cd +1']) expect(denied(await run(command))).toBe(true)
+})
+
+test('a line that opens with an absolute cd keeps its starting folder when part of it could run there', async ($, on) => {
+  const at = { here: `${CWD}/site` }
+  engine(on, { answer: 'CHANGE_REQUEST RELATED', at })
+  const back = `cd ${CWD}/cms && make && cd - && cf deploy`
+  const ran = [back, `cd ${CWD}/cms && make & cf deploy`, `cd ${CWD}/cms && make; cf deploy`, `cd ${CWD}/cms && make || cf deploy`]
+  const free = `cd ${CWD}/cms && cf deploy 2>&1 | tail -15`
+  await allowed($, '保坂 deploy', [...ran, free])
+  const run = command => $.tool.call({ tool: 'Bash', command })
+  for (const command of [...ran, free]) expect(denied(await run(command))).toBe(false)
+  at.here = `${CWD}/other`
+  for (const command of ran) expect(denied(await run(command))).toBe(true)
+  expect(denied(await run(free))).toBe(false)
+})
+
+test('a line whose opening cd is not plain is not learned', async ($, on) => {
+  const { store } = engine(on)
+  await $.prompt.submit({ text: 'go', origin: typed })
+  for (const command of ['cd ~/other && cf deploy', 'cd "/tmp" && cf deploy', 'cd /tmp; cf deploy', 'cd $X && cf deploy']) await $.tool.call({ tool: 'Bash', command })
+  expect(store.get(LEARNED)).toBeUndefined()
+})
+
+test('a learned line is refused from a subagent or outside the sandbox', async ($, on) => {
+  engine(on, { answer: 'CHANGE_REQUEST RELATED' })
+  await allowed($)
+  const call = { tool: 'Bash', command: 'cd cms && cf deploy' }
+  expect(denied(await $.tool.call(call))).toBe(false)
+  expect(denied(await $.tool.call({ ...call, dangerouslyDisableSandbox: true }))).toBe(true)
+  expect(denied(await $.tool.call({ ...call, agentId: 'a1' }))).toBe(true)
+})
+
+test('a deploy without the word deploy, or too long to show, still counts as one', async ($, on) => {
+  engine(on, { answer: 'CHANGE_REQUEST RELATED' })
+  const ran = ['vercel --prod', 'npm run ship', 'npm run build --production', `echo ${'x'.repeat(300)}\ncf deploy`]
+  await allowed($, '保坂', ran)
+  for (const command of ran) expect(denied(await $.tool.call({ tool: 'Bash', command }))).toBe(true)
+  expect((await allow($, '')).text).toContain('1 too long to show')
+})
+
 test('without deploy in the grant, even a learned deploy is refused, and any deploy-like command', async ($, on) => {
   engine(on, { answer: 'CHANGE_REQUEST RELATED' })
   await allowed($, '保坂')
@@ -872,6 +919,18 @@ test('listing does not read the history; granting does, and says how many it too
   await allow($, '')
   expect(store.get(LEARNED)).toBeUndefined()
   expect((await allow($, '保坂')).text).toContain('1 just read from the conversation')
+})
+
+test('lines from the history count as older than what was learned live', async ($, on) => {
+  const use = command => ({ tool_use_id: command, tool: 'Bash', input: { command }, result: {} })
+  const old = `cd ${CWD} && make old`
+  const build = `cd ${CWD} && make x`
+  const { store } = engine(on, { history: [{ role: 'assistant', text: '', toolUses: [use(old), use(build)] }] })
+  await $.prompt.submit({ text: 'go', origin: typed })
+  for (const command of [build, 'npm test']) await $.tool.call({ tool: 'Bash', command })
+  await $.prompt.submit({ text: hosaka })
+  await allow($, '保坂')
+  expect(store.get(LEARNED)).toEqual([`.\t${old}`, `.\t${build}`, '.\tnpm test'])
 })
 
 test('quoting is part of the command: printing a redirection is not making it', async ($, on) => {
