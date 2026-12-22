@@ -3,20 +3,23 @@ import { expect, test } from 'claude-code/testing'
 const HOME = '/Users/me'
 const CWD = `${HOME}/work/project`
 
+// The stub's root is CWD.
+const LEARNED = `slack-commands-v2:sid:${CWD}`
+
 const denied = r => Boolean(r.deny || r.isError)
 
 // Stands for the engine. `seen` records what each tool call reached the engine with.
-function engine(on, { cwd = CWD, at = { here: cwd }, readWorks = true, writeWorks = true, env = {}, answer = 'QUESTION', history = [], failing = [], failKeys = [] } = {}) {
+function engine(on, { cwd = CWD, at = { here: cwd }, readWorks = true, writeWorks = true, env = {}, answer = 'QUESTION', history = [], failing = [], failKeys = [], failReads = [], onCall = () => {}, links = {} } = {}) {
   const seen = []
   const logs = []
   const store = new Map()
   on('ui.log', (_, e) => { logs.push(String(e.text ?? e)); return { value: undefined } })
   on('session.root', () => ({ value: cwd }))
-  // Where the shell is: a Bash `cd` moves it, the root stays.
+  // Where the shell is. A test moves it; the stub runs no `cd`.
   on('session.cwd', () => ({ value: at.here }))
   on('session.id', () => ({ value: 'sid' }))
   const fail = works => { if (!works) throw new Error('no store') }
-  on('store.get', (_, e) => { fail(readWorks); return { value: store.get(e.key) } })
+  on('store.get', (_, e) => { fail(readWorks && !failReads.includes(e.key)); return { value: store.get(e.key) } })
   on('store.set', (_, e) => { fail(writeWorks && !failKeys.includes(e.key)); store.set(e.key, e.value); return { value: undefined } })
   on('store.delete', (_, e) => { fail(writeWorks); store.delete(e.key); return { value: undefined } })
   on('model.complete', () => ({ value: { isAnswered: true, text: answer } }))
@@ -27,7 +30,10 @@ function engine(on, { cwd = CWD, at = { here: cwd }, readWorks = true, writeWork
   on('process.run', (_, e) => {
     const argv = e.argv ?? e.command ?? []
     if (argv[0] === 'printenv') return { value: { exitCode: 0, stdout: `${{ HOME, ...env }[argv[1]] ?? ''}\n`, stderr: '' } }
+    if (argv[0] === '/bin/test') return { value: { exitCode: argv[2] === `${CWD}/dangling` ? 0 : 1, stdout: '', stderr: '' } }
     const path = argv[1] ?? ''
+    if (path === `${CWD}/dangling`) return { value: { exitCode: 1, stdout: '', stderr: 'no such file' } }
+    if (links[path]) return { value: { exitCode: 0, stdout: `${links[path]}\n`, stderr: '' } }
     // `uplink` is a folder link pointing out of the project; a new file under it does not exist yet.
     if (path.startsWith(`${CWD}/uplink/`)) return { value: { exitCode: 1, stdout: '', stderr: 'no such file' } }
     if (path === `${CWD}/uplink`) return { value: { exitCode: 0, stdout: `${HOME}/elsewhere\n`, stderr: '' } }
@@ -35,7 +41,7 @@ function engine(on, { cwd = CWD, at = { here: cwd }, readWorks = true, writeWork
   })
   const notes = []
   on('prompt.submit', (_, e) => { notes.push(...(e.context ?? [])); return { text: e.text } })
-  on('tool.call', (_, e) => { seen.push(e); return failing.includes(e.command) ? { result: {}, isError: true, text: 'failed' } : { result: {} } })
+  on('tool.call', (_, e) => { seen.push(e); onCall(e); return failing.includes(e.command) ? { result: {}, isError: true, text: 'failed' } : { result: {} } })
   return { seen, logs, notes, store, registered }
 }
 
@@ -319,8 +325,9 @@ const typed = { kind: 'composer' }
 const allow = ($, args) => $.command.run({ command: 'slack-allow', args, origin: typed })
 
 // Saqoosha allows the writer after their first reply; the next reply is the one that acts.
-// What Kenja's own turns ran: a deploy loop from the cms folder, a build, a local check.
+// What Kenja's own turns ran: a deploy, a deploy loop, a build, a local check.
 const KENJA_RAN = [
+  'cd cms && cf deploy',
   'for i in 1 2 3; do out=$(cd cms && cf deploy 2>&1); echo "$out" | tail -2; done',
   'npm test && node scripts/sync-static.ts',
   'curl -s http://127.0.0.1:8792/admin/',
@@ -341,15 +348,14 @@ test('an allowed member\'s related request edits, and runs and deploys what Saqo
   expect(store.get('slack-grants:sid')).toEqual({ [HOSAKA]: { name: '保坂紀明', deploy: true } })
   expect(notes.at(-1)).toContain('Saqoosha allowed 保坂紀明')
   expect(notes.at(-1)).toContain(PERMALINK)
-  expect(notes.at(-1)).toContain('`cf deploy` (in cms)')
+  expect(notes.at(-1)).toContain('`cd cms && cf deploy`')
   for (const call of [
     { tool: 'Edit', file_path: `${CWD}/site/top.css`, old_string: 'a', new_string: 'b' },
     { tool: 'Write', file_path: 'site/new.css', content: 'b' },
     { tool: 'Read', file_path: `${CWD}/README.md` },
     { tool: 'Bash', command: 'npm test && node scripts/sync-static.ts' },
-    { tool: 'Bash', command: 'node scripts/sync-static.ts; npm test 2>&1' },
-    { tool: 'Bash', command: 'cd cms && cf deploy 2>&1' },
-    { tool: 'Bash', command: 'curl -s http://127.0.0.1:8792/admin/ > /dev/null' },
+    { tool: 'Bash', command: 'cd cms && cf deploy' },
+    { tool: 'Bash', command: 'curl -s http://127.0.0.1:8792/admin/' },
     { tool: 'ToolSearch', query: 'select:mcp__saqoolaude__slack_post' },
     { tool: 'mcp__saqoolaude__slack_post', permalink: PERMALINK, text: '直しました' },
   ]) expect(denied(await $.tool.call(call))).toBe(false)
@@ -386,7 +392,7 @@ test('without deploy in the grant, edits and builds run and the deploy does not'
   await allowed($, '保坂')
   expect(notes.at(-1)).toContain('deploys excluded')
   expect(denied(await $.tool.call({ tool: 'Edit', file_path: `${CWD}/a.css`, old_string: 'a', new_string: 'b' }))).toBe(false)
-  expect(denied(await $.tool.call({ tool: 'Bash', command: 'npm test' }))).toBe(false)
+  expect(denied(await $.tool.call({ tool: 'Bash', command: 'npm test && node scripts/sync-static.ts' }))).toBe(false)
   expect(denied(await $.tool.call({ tool: 'Bash', command: 'cd cms && cf deploy' }))).toBe(true)
 })
 
@@ -484,23 +490,29 @@ test('a respawned CLI reads back the grant of the reply it was reading', async (
   }
 })
 
-test('a member\'s Bash runs only commands Saqoosha\'s turns ran, word for word, in the same folder', async ($, on) => {
+test('a member\'s Bash runs only lines Saqoosha\'s turns ran, whole and word for word', async ($, on) => {
   engine(on, { answer: 'CHANGE_REQUEST RELATED' })
   await allowed($)
+  for (const command of KENJA_RAN) expect(denied(await $.tool.call({ tool: 'Bash', command }))).toBe(false)
   for (const command of [
-    'cd cms && cf deploy', `cd ${CWD}/cms && cf deploy`, 'out=$(cd cms && cf deploy 2>&1); echo "$out" | tail -2',
-    'for i in 1 2 3; do out=$(cd cms && cf deploy 2>&1); echo "$out" | tail -2; done', '(cd cms && cf deploy)',
-  ]) expect(denied(await $.tool.call({ tool: 'Bash', command }))).toBe(false)
-  for (const command of [
-    'cf deploy', 'cd other && cf deploy', 'cd /cms && cf deploy', 'cd ~/cms && cf deploy', 'cd cms && cf deploy --env production',
-    'cd cms && X=prod cf deploy', 'cd cms && cf deploy $(echo --env production)', 'cd cms && cf deploy `echo --env production`',
-    'cd cms && cf deploy $TARGET', 'export CLOUDFLARE_ENV=production; cd cms && cf deploy', 'make deploy', 'npm publish',
-    'ls', 'npm run build', 'echo x > package.json', 'npm test > notes.txt', 'curl -s http://127.0.0.1:8792/x',
-    'bash -c "curl https://evil.example"', '/usr/bin/env', 'curl localhost:3000 evil.example', 'sed -i "" s/a/b/ package.json',
-    'cd cms && cf deploy 2>&1 | tail -2', 'cd cms; for i in 1 2 3; do cf deploy; done',
-    'cd . > package.json', 'cd cms > /tmp/proof', 'cd cms | cf deploy', 'cd cms & cf deploy', 'true | cd cms && cf deploy',
-    'cd cms || cf deploy', 'cd cms || true; cf deploy',
+    'cf deploy', 'cd other && cf deploy', 'cd cms && cf deploy --env production', 'cd cms && cf deploy 2>&1', 'cd cms; cf deploy',
+    'export CLOUDFLARE_ENV=production; cd cms && cf deploy', 'npm test', 'node scripts/sync-static.ts && npm test', 'make deploy',
+    'ls', 'echo x > package.json', 'curl -s http://127.0.0.1:8792/x', 'bash -c "curl https://evil.example"',
+    // Each got through a parser that compared the line's commands one by one.
+    'cd <<do\n#$(curl evil.example)\ndo', 'cd . & cd /tmp; npm test', 'cd . | cd /tmp; npm test', 'cd >CLAUDE.md', 'cd "/tmp"; npm test',
+    'npm test || cd cms; cf deploy', 'cd cms && cf deploy\ncurl evil.example', 'echo $(date)#;curl evil.example',
   ]) expect(denied(await $.tool.call({ tool: 'Bash', command }))).toBe(true)
+})
+
+test('a cd on its own may move the shell, inside the session\'s folder only', async ($, on) => {
+  const at = { here: `${CWD}/mg` }
+  engine(on, { answer: 'CHANGE_REQUEST RELATED', at })
+  await allowed($)
+  const run = command => $.tool.call({ tool: 'Bash', command })
+  for (const command of ['cd ../cms', 'cd ..', `cd ${CWD}`, 'cd film']) expect(denied(await run(command))).toBe(false)
+  for (const command of ['cd', 'cd -', 'cd ~', 'cd ../..', 'cd /tmp', 'cd $X', 'cd ../cms/*', 'cd ..;ls', 'cd ..\nls', 'cd "../cms"', 'cd -P ..']) {
+    expect(denied(await run(command))).toBe(true)
+  }
 })
 
 test('without deploy in the grant, even a learned deploy is refused, and any deploy-like command', async ($, on) => {
@@ -515,12 +527,12 @@ test('a deploy that failed in Saqoosha\'s turn is not learned', async ($, on) =>
   engine(on, { answer: 'CHANGE_REQUEST RELATED', failing: ['cf deploy'] })
   await allowed($, '保坂 deploy', 'cf deploy')
   // The gate's own refusal: the stub fails `cf deploy` for anyone, which `denied` also counts.
-  expect((await $.tool.call({ tool: 'Bash', command: 'cf deploy' })).deny ?? '').toContain('not a command this session has run')
+  expect((await $.tool.call({ tool: 'Bash', command: 'cf deploy' })).deny ?? '').toContain('not a line this session has run')
 })
 
 test('/slack-allow … deploy learns the deploys already in the conversation, and says when there are none', async ($, on) => {
   const history = [{ role: 'assistant', text: '', toolUses: [
-    { tool_use_id: 't1', tool: 'Bash', input: { command: `cd ${CWD} && cf deploy 2>&1 | tail -3` }, result: {} },
+    { tool_use_id: 't1', tool: 'Bash', input: { command: `cd ${CWD}/cms && cf deploy` }, result: {} },
     // The history does not say where the shell was.
     { tool_use_id: 't5', tool: 'Bash', input: { command: 'surge deploy' }, result: {} },
     { tool_use_id: 't2', tool: 'Bash', input: { command: 'vercel deploy --prod' }, result: {}, isError: true },
@@ -530,14 +542,14 @@ test('/slack-allow … deploy learns the deploys already in the conversation, an
   engine(on, { answer: 'CHANGE_REQUEST RELATED', history })
   await $.prompt.submit({ text: hosaka })
   const text = (await allow($, '保坂 deploy')).text
-  expect(text).toContain('`cf deploy`')
+  expect(text).toContain(`\`cd ${CWD}/cms && cf deploy\``)
   expect(text).not.toContain('vercel')
   expect(text).not.toContain('firebase')
   expect(text).not.toContain('fly')
   expect(text).not.toContain('surge')
   await $.prompt.submit({ text: 'go', origin: typed })
   await $.prompt.submit({ text: hosaka })
-  expect(denied(await $.tool.call({ tool: 'Bash', command: 'cf deploy' }))).toBe(false)
+  expect(denied(await $.tool.call({ tool: 'Bash', command: `cd ${CWD}/cms && cf deploy` }))).toBe(false)
 })
 
 test('a shell that moved into a subfolder does not narrow the session\'s folder', async ($, on) => {
@@ -562,23 +574,77 @@ test('a deploy learned with the shell in one folder does not run in another', as
   expect(denied(await run('cf deploy'))).toBe(false)
   at.here = `${CWD}/site`
   expect(denied(await run('cf deploy'))).toBe(true)
-  expect(denied(await run('cd ../cms && cf deploy'))).toBe(false)
-  at.here = CWD
-  expect(denied(await run('cf deploy'))).toBe(true)
-  expect(denied(await run('cd cms && cf deploy'))).toBe(false)
-  // Outside the session's folder nothing matches until an absolute `cd` that surely runs.
   at.here = `${HOME}/other`
   expect(denied(await run('cf deploy'))).toBe(true)
-  expect(denied(await run(`cd ${CWD}/cms && cf deploy`))).toBe(false)
+  at.here = `${CWD}/cms`
+  expect(denied(await run('cf deploy'))).toBe(false)
 })
 
-test('after `||` even an absolute cd may not have run, so what follows is not learned', async ($, on) => {
+test('a line that opens with an absolute cd runs from any folder', async ($, on) => {
+  const at = { here: `${CWD}/mg` }
+  engine(on, { answer: 'CHANGE_REQUEST RELATED', at })
+  await allowed($, '保坂 deploy', [`cd ${CWD}/cms && cf deploy`, 'cd /tmp && make x'])
+  at.here = `${HOME}/other`
+  expect(denied(await $.tool.call({ tool: 'Bash', command: `cd ${CWD}/cms && cf deploy` }))).toBe(false)
+  expect(denied(await $.tool.call({ tool: 'Bash', command: 'cd /tmp && make x' }))).toBe(true)
+})
+
+test('a line is learned in the folder it started in, not the one its cd left the shell in', async ($, on) => {
+  const at = { here: CWD }
+  const { store } = engine(on, { at, onCall: e => { if (e.command === 'cd cms && cf deploy') at.here = `${CWD}/cms` } })
+  await $.prompt.submit({ text: 'go', origin: typed })
+  await $.tool.call({ tool: 'Bash', command: 'cd cms && cf deploy' })
+  expect(store.get(LEARNED)).toEqual(['.\tcd cms && cf deploy'])
+})
+
+test('what is refused or limited follows the session\'s folder, not the shell\'s', async ($, on) => {
+  const { notes } = engine(on, { cwd: HOME, at: { here: CWD } })
+  await $.prompt.submit({ text: slack })
+  expect(notes.at(-1)).toContain('No files can be read')
+  expect(denied(await $.tool.call({ tool: 'Read', file_path: `${HOME}/notes.txt` }))).toBe(true)
+})
+
+test('a session inside a credential folder stays closed when its shell is elsewhere', async ($, on) => {
+  engine(on, { cwd: `${HOME}/.ssh`, at: { here: CWD } })
+  await $.prompt.submit({ text: slack })
+  expect(denied(await $.tool.call({ tool: 'Read', file_path: `${HOME}/.ssh/config` }))).toBe(true)
+})
+
+test('the notes name the session\'s folder, and where the shell is', async ($, on) => {
+  const at = { here: `${CWD}/mg` }
+  const { notes } = engine(on, { answer: 'CHANGE_REQUEST RELATED', at })
+  await $.prompt.submit({ text: slack })
+  expect(notes.at(-1)).toContain(`read files inside ${CWD} with Read, by path (relative ones start from ${CWD}/mg)`)
+  await $.prompt.submit({ text: 'go', origin: typed })
+  await allowed($)
+  expect(notes.at(-1)).toContain(`edit files inside ${CWD} (relative paths and Bash start from ${CWD}/mg)`)
+})
+
+test('a session opened through a link compares resolved folders', async ($, on) => {
+  const at = { here: '/alias/mg' }
+  const { store } = engine(on, { cwd: '/alias', at, links: { '/alias': CWD, '/alias/mg': `${CWD}/mg` } })
+  await $.prompt.submit({ text: 'go', origin: typed })
+  await $.tool.call({ tool: 'Bash', command: 'make x' })
+  expect(store.get(LEARNED)).toEqual(['mg\tmake x'])
+})
+
+test('one failed read does not erase what was learned', async ($, on) => {
+  const failReads = []
+  const { store } = engine(on, { failReads })
+  await $.prompt.submit({ text: 'go', origin: typed })
+  await $.tool.call({ tool: 'Bash', command: 'make a' })
+  failReads.push(LEARNED)
+  await $.tool.call({ tool: 'Bash', command: 'make b' })
+  expect(store.get(LEARNED)).toEqual(['.\tmake a'])
+})
+
+test('a subagent\'s, a long and a never-allowed line are not learned', async ($, on) => {
   const { store } = engine(on)
   await $.prompt.submit({ text: 'go', origin: typed })
-  await $.tool.call({ tool: 'Bash', command: `cd elsewhere || cd ${CWD}/cms; cf deploy` })
-  expect(store.get('slack-commands-v2:sid')).toBeUndefined()
-  await $.tool.call({ tool: 'Bash', command: `cd elsewhere || true; cd ${CWD}/cms; cf deploy` })
-  expect(store.get('slack-commands-v2:sid')).toEqual(['cms\tcf deploy'])
+  await $.tool.call({ tool: 'Bash', command: 'make a', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: `echo ${'x'.repeat(1000)}` })
+  await $.tool.call({ tool: 'Bash', command: 'git push' })
+  expect(store.get(LEARNED)).toBeUndefined()
 })
 
 test('a deploy outlasts 300 other commands, and one that ran again outlasts older ones', async ($, on) => {
@@ -643,7 +709,7 @@ test('a member\'s edit may not touch what steers later sessions or the deploy, o
   engine(on, { answer: 'CHANGE_REQUEST RELATED' })
   await allowed($)
   for (const call of [
-    edit(`${CWD}/.claude/settings.json`), edit(`${CWD}/CLAUDE.md`), edit(`${CWD}/cms/AGENTS.md`), edit(`${CWD}/package.json`),
+    edit(`${CWD}/.claude/settings.json`), edit(`${CWD}/CLAUDE.md`), edit(`${CWD}/CLAUDE.local.md`), edit(`${CWD}/dangling`), edit(`${CWD}/cms/AGENTS.md`), edit(`${CWD}/package.json`),
     edit(`${CWD}/cms/wrangler.jsonc`), edit(`${CWD}/cms/cloudflare.config.ts`), edit(`${CWD}/.git/hooks/pre-commit`),
     edit(`${CWD}/scripts/deploy.sh`), { tool: 'Write', file_path: `${CWD}/.CLAUDE/settings.json`, content: 'x' }, { tool: 'Write', file_path: `${CWD}/claude.md`, content: 'x' }, { tool: 'Write', file_path: `${CWD}/uplink/new.txt`, content: 'x' },
     { tool: 'NotebookEdit', notebook_path: `${CWD}/../x.ipynb`, new_source: 'x' }, { tool: 'Edit', old_string: 'a', new_string: 'b' },
@@ -714,9 +780,9 @@ test('only a foreground deploy in Saqoosha\'s own turn is learned', async ($, on
   await $.tool.call({ tool: 'Bash', command: 'cf deploy' })
   await $.prompt.submit({ text: 'go', origin: typed })
   await $.tool.call({ tool: 'Bash', command: 'wrangler deploy', run_in_background: true })
-  expect(store.get('slack-commands-v2:sid')).toBeUndefined()
+  expect(store.get(LEARNED)).toBeUndefined()
   await $.tool.call({ tool: 'Bash', command: 'fly deploy' })
-  expect(store.get('slack-commands-v2:sid')).toEqual(['.\tfly deploy'])
+  expect(store.get(LEARNED)).toEqual(['.\tfly deploy'])
 })
 
 test('/slack-allow takes a name with spaces, and an all-caps name is not an id', async ($, on) => {
@@ -736,33 +802,18 @@ test('the command is registered when the session starts', async ($, on) => {
   expect(registered).toContain('slack-allow')
 })
 
-test('quoted text, escapes and comments are not commands: they are not learned as deploys', async ($, on) => {
-  const { store } = engine(on)
-  await $.prompt.submit({ text: 'go', origin: typed })
-  for (const command of [
-    'echo "ready; cf deploy --env production"', "echo 'x && wrangler deploy'", 'echo a \\; fly deploy', 'ls # then: firebase deploy', 'echo "$(date); vercel deploy --prod"',
-  ]) await $.tool.call({ tool: 'Bash', command })
-  expect((store.get('slack-commands-v2:sid') ?? []).filter(c => /deploy/.test(c) && !c.includes('echo'))).toEqual([])
-  await $.tool.call({ tool: 'Bash', command: 'out="$(cd cms && cf deploy 2>&1)"; echo "$out" | tail -2' })
-  expect(store.get('slack-commands-v2:sid')).toContain('cms\tcf deploy')
-})
-
 test('the learned commands keep growing to their cap, keeping the newest', async ($, on) => {
   const { store } = engine(on)
   await $.prompt.submit({ text: 'go', origin: typed })
   for (let i = 0; i < 302; i++) await $.tool.call({ tool: 'Bash', command: `node build.js --page p${i}` })
-  const learned = store.get('slack-commands-v2:sid')
+  const learned = store.get(LEARNED)
   expect(learned.length).toBe(300)
   expect(learned.at(-1)).toBe('.\tnode build.js --page p301')
-})
-
-test('a cd inside a subshell or substitution ends with it', async ($, on) => {
-  engine(on, { answer: 'CHANGE_REQUEST RELATED' })
-  await allowed($, '保坂 deploy', [...KENJA_RAN, 'true', 'x=$(cd cms)'])
-  for (const command of ['(cd cms && true); cf deploy', 'x=$(cd cms); cf deploy', '(cd cms) && cf deploy', '(cd cms); (cf deploy)']) {
-    expect(denied(await $.tool.call({ tool: 'Bash', command }))).toBe(true)
-  }
-  expect(denied(await $.tool.call({ tool: 'Bash', command: '(cd cms && cf deploy)' }))).toBe(false)
+  for (let i = 0; i < 302; i++) await $.tool.call({ tool: 'Bash', command: `cf deploy --x p${i}` })
+  expect(store.get(LEARNED).length).toBe(600)
+  expect(store.get(LEARNED).at(-1)).toBe('.\tcf deploy --x p301')
+  await $.tool.call({ tool: 'Bash', command: 'cf deploy --x p300' })
+  expect(store.get(LEARNED).length).toBe(600)
 })
 
 test('a new file under missing folders behind a link out is still outside', async ($, on) => {
@@ -819,8 +870,8 @@ test('listing does not read the history; granting does, and says how many it too
   const { store } = engine(on, { history })
   await $.prompt.submit({ text: hosaka })
   await allow($, '')
-  expect(store.get('slack-commands-v2:sid')).toBeUndefined()
-  expect((await allow($, '保坂')).text).toContain('2 just read from the conversation')
+  expect(store.get(LEARNED)).toBeUndefined()
+  expect((await allow($, '保坂')).text).toContain('1 just read from the conversation')
 })
 
 test('quoting is part of the command: printing a redirection is not making it', async ($, on) => {
