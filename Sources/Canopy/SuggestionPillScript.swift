@@ -40,8 +40,10 @@ enum SuggestionPillScript {
       let focusedAt = -Infinity;
       addEventListener('focus', () => { focusedAt = performance.now(); }, true);
       let armed = false;
+      let touch = false;
       addEventListener('pointerdown', (e) => {
         armed = !!pillAt(e) && e.timeStamp - focusedAt > 500;
+        touch = e.pointerType === 'touch';
       }, true);
       // Keep the caret from moving (and the phone's keyboard where it is).
       for (const type of ['pointerdown', 'mousedown']) {
@@ -54,6 +56,7 @@ enum SuggestionPillScript {
         armed = false;
         if (!hit) return;
         const { composer } = hit;
+        const dropKeyboard = touch;
         e.preventDefault();
         e.stopImmediatePropagation();
         composer.dispatchEvent(new KeyboardEvent('keydown', {
@@ -69,6 +72,10 @@ enum SuggestionPillScript {
           if (button && !button.disabled && button.getAttribute('aria-label') === 'Send message'
               && composer.textContent.trim()) {
             button.click();
+            // As Canopy Mobile does for Enter: an emptied composer means it was sent.
+            if (dropKeyboard) for (const ms of [50, 300]) setTimeout(() => {
+              if (document.activeElement === composer && !composer.textContent.trim()) composer.blur();
+            }, ms);
           } else if (Date.now() < deadline) {
             setTimeout(send, 16);
           } else {
