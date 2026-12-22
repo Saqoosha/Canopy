@@ -233,29 +233,32 @@ async function resolvedForWrite($, path) {
 
 // The folder Slack replies may read, resolved, or why there is none. The gate and the
 // note to the model both use this, so the model is told the folder the gate enforces.
+// `root` is where the session lives: a Bash `cd` does not move it, entering a worktree does
+// (measured on 2.1.340). `here` is where the shell is now, which relative paths start from.
 async function readableFolder($) {
   const home = await env($, 'HOME')
-  const cwd = await resolved($, await $.session.cwd())
+  const root = await resolved($, await $.session.root())
+  const here = await resolved($, await $.session.cwd())
   // A session rooted at the home folder or above would expose every dotfile, and one rooted
   // inside a credential folder (~/.ssh, ~/.aws) would expose it by relative names.
-  if (cwd === '/' || inside(cwd, home) !== undefined) return { home, cwd, why: `the session's folder ${cwd} is too wide to read from Slack` }
-  if (SECRET_DIR.test(cwd)) return { home, cwd, why: `the session's folder ${cwd} holds credentials` }
-  return { home, cwd }
+  if (root === '/' || inside(root, home) !== undefined) return { home, root, here, why: `the session's folder ${root} is too wide to read from Slack` }
+  if (SECRET_DIR.test(root)) return { home, root, here, why: `the session's folder ${root} holds credentials` }
+  return { home, root, here }
 }
 
 // Undefined to let the call run, or why it may not. Every rule here is fixed: an LLM verdict
 // can be talked round by the Slack text, so none decides what runs.
 async function slackDenial($, e) {
   if (!SLACK_READS.has(e.tool)) return `${e.tool} is not available while reading a Slack reply`
-  const { home, cwd, why } = await readableFolder($)
+  const { home, root, here, why } = await readableFolder($)
   if (why) return why
-  const asked = absolute(cwd, e.file_path ?? '', home)
+  const asked = absolute(here, e.file_path ?? '', home)
   const target = await resolved($, asked)
-  const below = inside(cwd, target)
+  const below = inside(root, target)
   if (below === undefined) return `${target} is outside the session's folder`
   // Names below the folder only, so a project kept under ~/repos/token-service still reads.
   // Both the name asked for and the file it resolves to: a link named `notes` can point at a key.
-  const askedBelow = inside(cwd, asked) ?? asked.split('/').pop()
+  const askedBelow = inside(root, asked) ?? asked.split('/').pop()
   if (SECRET_NAME.test(below) || SECRET_NAME.test(askedBelow)) return `${asked} looks like a credential file`
   return undefined
 }
@@ -328,7 +331,7 @@ async function runGrantCommand($, args) {
   const before = (await readCommands($)).length
   if (!off && who) await learnFromHistory($)
   const commands = await readCommands($)
-  const deploys = commands.filter(c => DEPLOY_WORD.test(c))
+  const deploys = commands.filter(isStoredDeploy)
   const fromHistory = commands.length - before
   const list = () => {
     const rows = Object.entries(grants).map(([id, g]) => `- ${g.name} (${id}): edits${g.deploy ? ', deploy' : ''}`)
@@ -458,11 +461,13 @@ function splitShell(line) {
 // to, relative to the session's folder (`?` once it cannot be told: an absolute `cd` outside
 // it, `cd ~`, `cd -`). Wrapper words are dropped, and so are redirections that write no file
 // (`2>&1`, `>/dev/null`); the others stay, so `echo x > package.json` is not the `echo x`
-// that ran. A substitution's text is the word `$SUB`.
-function simpleCommands(command, cwd) {
+// that ran. A substitution's text is the word `$SUB`. The line starts in `here`; without it,
+// or when it is outside `root`, the folder is unknown until an absolute `cd` into `root`.
+function simpleCommands(command, root, here) {
   const commands = []
+  const start = root && here ? inside(root, here) : undefined
   // The folder at each depth: a `cd` inside `( … )` or `$( … )` ends with it.
-  const dirs = [[]]
+  const dirs = [start === undefined ? ['?'] : start.split('/').filter(Boolean)]
   for (const { text: segment, substituted, depth, prev, next } of splitShell(String(command))) {
     while (dirs.length <= depth) dirs.push([...dirs.at(-1)])
     dirs.length = depth + 1
@@ -483,10 +488,12 @@ function simpleCommands(command, cwd) {
     // `||` the folder depends on whether it failed.
     const scoped = next === '|' || next === '&' || prev === '|' || prev === '&'
     if (words[0] === 'cd' && next === '||') dir = ['?']
-    else if (words[0] === 'cd' && dir[0] !== '?' && !scoped) {
+    else if (words[0] === 'cd' && !scoped) {
       const to = words[1] ?? ''
-      const below = to.startsWith('/') && cwd ? inside(cwd, absolute('/', to, '')) : undefined
-      if (below !== undefined) dir = below ? below.split('/') : []
+      const below = to.startsWith('/') && root ? inside(root, absolute('/', to, '')) : undefined
+      // From an unknown folder only an absolute `cd` that surely runs tells where it is.
+      if (dir[0] === '?' && (below === undefined || prev === '||')) dir = ['?']
+      else if (below !== undefined) dir = below ? below.split('/') : []
       else if (to.startsWith('/') || to.startsWith('~') || to === '' || to === '-' || to.includes('$')) dir = ['?']
       else for (const part of to.split('/')) {
         if (part === '..') dir = dir.length && dir.at(-1) !== '..' ? dir.slice(0, -1) : [...dir, '..']
@@ -503,14 +510,16 @@ function simpleCommands(command, cwd) {
 }
 
 const isDeploy = c => DEPLOY_WORD.test(c.words.join(' '))
+const isStoredDeploy = stored => DEPLOY_WORD.test(stored.split('\t')[1])
 
 function showCommand(stored) {
   const [dir, cmd] = stored.split('\t')
   return dir === '.' ? `\`${cmd}\`` : `\`${cmd}\` (in ${dir})`
 }
 
+// Not `slack-commands:`, whose entries took their folder from wherever the shell was.
 async function commandsKey($) {
-  return `slack-commands:${await $.session.id()}`
+  return `slack-commands-v2:${await $.session.id()}`
 }
 
 async function readCommands($) {
@@ -523,17 +532,23 @@ async function readCommands($) {
   }
 }
 
+// The latest of each kind, so a long stretch of other work does not push a deploy out.
 const KEEP_COMMANDS = 300
 
-// Only commands whose folder is known: `?` never matches anything.
-async function learnCommands($, command) {
-  const { cwd } = await readableFolder($).catch(() => ({}))
-  const found = simpleCommands(command, cwd).filter(c => c.dir[0] !== '?' && c.dir[0] !== '..').map(c => c.key)
-  if (found.length === 0) return
+function keepLatest(commands) {
+  const deploys = new Set(commands.filter(isStoredDeploy).slice(-KEEP_COMMANDS))
+  const others = new Set(commands.filter(c => !isStoredDeploy(c)).slice(-KEEP_COMMANDS))
+  return commands.filter(c => deploys.has(c) || others.has(c))
+}
+
+// `here` is the folder the line started in. Only commands whose folder is known: `?` never
+// matches anything. One that ran again moves to the end.
+async function learnCommands($, command, root, here) {
+  const found = new Set(simpleCommands(command, root, here).filter(c => c.dir[0] !== '?' && c.dir[0] !== '..').map(c => c.key))
+  if (found.size === 0) return
   try {
     const known = await readCommands($)
-    const added = [...new Set(found)].filter(c => !known.includes(c))
-    if (added.length) await $.store.set(await commandsKey($), [...known, ...added].slice(-KEEP_COMMANDS))
+    await $.store.set(await commandsKey($), keepLatest([...known.filter(c => !found.has(c)), ...found]))
   } catch (err) {
     slackLog($, { failed: `commands write: ${String(err)}` })
   }
@@ -541,15 +556,17 @@ async function learnCommands($, command) {
 
 // What the session ran before this module learned anything (an older Canopy): answered,
 // foreground Bash calls that did not fail. Read only when Saqoosha grants, and the reply
-// says how many were taken; the history does not say whose turn ran them.
+// says how many were taken; the history does not say whose turn ran them, nor in which folder,
+// so only commands after an absolute `cd` in the same line are taken.
 async function learnFromHistory($) {
   try {
     const messages = await $.session.messages()
     if (!Array.isArray(messages)) return
+    const { root } = await readableFolder($)
     for (const m of messages) {
       for (const u of m.toolUses ?? []) {
         if (u.tool === 'Bash' && !u.isError && (u.result !== undefined || u.text !== undefined)
-          && typeof u.input?.command === 'string' && !u.input.run_in_background) await learnCommands($, u.input.command)
+          && typeof u.input?.command === 'string' && !u.input.run_in_background) await learnCommands($, u.input.command, root, undefined)
       }
     }
   } catch (err) {
@@ -557,13 +574,13 @@ async function learnFromHistory($) {
   }
 }
 
-function bashDenial(command, grant, cwd, known) {
+function bashDenial(command, grant, root, here, known) {
   for (const [pattern, why] of BASH_DENIED) if (pattern.test(command)) return why
   for (const word of command.split(/[\s'"=<>|;&()]+/)) {
     // Credential names anywhere in the command, as the Read gate checks them.
     if (word && (SECRET_NAME.test(word) || SECRET_DIR.test(word))) return 'the command names a credential file'
   }
-  for (const c of simpleCommands(command, cwd)) {
+  for (const c of simpleCommands(command, root, here)) {
     if (c.dir[0] === '?' || c.dir[0] === '..') return `\`${c.words.join(' ')}\` runs outside the session folder, or in one that cannot be told`
     if (!known.includes(c.key)) return `${showCommand(c.key)} is not a command this session has run for Saqoosha; use one it has run, word for word, or leave it for him`
     if (isDeploy(c) && !grant.deploy) return `${showCommand(c.key)} looks like a deploy, and Saqoosha has not allowed this person to deploy`
@@ -596,16 +613,17 @@ async function grantedDenial($, e, grant) {
     if (typeof path !== 'string' || !path.trim()) return `${e.tool} names no file`
     const why = await slackDenial($, { ...e, tool: 'Read', file_path: path })
     if (why || READ_TOOLS.has(e.tool)) return why
-    const { cwd, home } = await readableFolder($)
-    const below = inside(cwd, await resolvedForWrite($, absolute(cwd, path, home)))
+    const { root, here, home } = await readableFolder($)
+    const asked = absolute(here, path, home)
+    const below = inside(root, await resolvedForWrite($, asked))
     if (below === undefined) return `${path} is outside the session's folder`
-    if (PROTECTED.test(below) || PROTECTED.test(inside(cwd, absolute(cwd, path, home)) ?? '')) return `${path} steers later sessions or the deploy, so it stays with Saqoosha`
+    if (PROTECTED.test(below) || PROTECTED.test(inside(root, asked) ?? '')) return `${path} steers later sessions or the deploy, so it stays with Saqoosha`
     return undefined
   }
   if (e.tool === 'Bash') {
     if (typeof e.command !== 'string' || !e.command.trim()) return 'Bash names no command'
-    const { cwd, why } = await readableFolder($)
-    return why ?? bashDenial(e.command, now, cwd, await readCommands($))
+    const { root, here, why } = await readableFolder($)
+    return why ?? bashDenial(e.command, now, root, here, await readCommands($))
   }
   if (e.tool === SLACK_POST) {
     const thread = permalinkThread(e.permalink)
@@ -627,11 +645,12 @@ async function gateToolCall($, e, next) {
     return { deny: `/${GRANT_COMMAND} is Saqoosha's to type.` }
   }
   if (slackQuestion === undefined) {
-    const r = await next(e)
     // A command that finished in a turn Saqoosha started becomes one an allowed member may repeat.
-    if (ownerTurn && e.tool === 'Bash' && !e.run_in_background && !r?.deny && !r?.isError) {
-      await learnCommands($, e.command ?? '')
-    }
+    const learns = ownerTurn && e.tool === 'Bash' && !e.run_in_background
+    // Before it runs: a `cd` in it moves `here`.
+    const folder = learns ? await readableFolder($).catch(() => undefined) : undefined
+    const r = await next(e)
+    if (folder && !r?.deny && !r?.isError) await learnCommands($, e.command ?? '', folder.root, folder.here)
     return r
   }
   const grant = slackGrant
@@ -825,7 +844,7 @@ export function register(on) {
     // tool gives up instead of reading the file the question names.
     const reading = folder.why
       ? `No files can be read for this reply (${folder.why}); answer from what you already know. `
-      : `You can read files inside ${folder.cwd} with Read, by path (relative paths work). `
+      : `You can read files inside ${folder.root} with Read, by path (relative paths work). `
         + 'There is no search or listing tool, so try the paths the reply names, or likely ones such as README.md. '
     // The owner's own Slack replies arrive without the mark (`ControlProtocol.slackOwnerPrompt`),
     // so every prompt containing SLACK_PREFIX is someone else's.
@@ -834,7 +853,7 @@ export function register(on) {
     const granted = slackGrant
     const note = granted
       ? `[filter] This prompt came from a Slack thread, from ${names}, not from Saqoosha. Classified: ${kind}, about this session's work. `
-        + `Saqoosha allowed ${names} to have work done here: for this request you may edit files inside ${folder.cwd}`
+        + `Saqoosha allowed ${names} to have work done here: for this request you may edit files inside ${folder.root}`
         + '. Bash runs only commands this session already ran in Saqoosha\'s turns, word for word and in the same folder'
         + ` (the latest: ${(await readCommands($)).slice(-15).map(showCommand).join(', ') || 'none yet'})`
         + (granted.deploy ? ', deploys among them included' : ', deploys excluded') + '. '
