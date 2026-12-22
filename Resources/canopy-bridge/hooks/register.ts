@@ -395,6 +395,8 @@ const READ_TOOLS = new Set(['Read'])
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const HARMLESS_TOOLS = new Set(['TodoWrite', 'ToolSearch'])
 const SLACK_POST = 'mcp__saqoolaude__slack_post'
+// How to write a reply. Saqoosha's rules have the model read it before it posts.
+const SLACK_SKILL = 'saqoolaude'
 
 // Files that run or steer later turns (hooks, settings, instructions) or define the learned
 // deploys. A member's edit there would outlast the request or rewrite what `deploy` runs.
@@ -596,6 +598,10 @@ async function grantedDenial($, e, grant) {
     if (typeof e.command !== 'string' || !e.command.trim()) return 'Bash names no command'
     const { root, here, why } = await readableFolder($)
     return why ?? await bashDenial($, e, now, root, here, await readCommands($, root))
+  }
+  if (e.tool === 'Skill') {
+    if (e.skill === SLACK_SKILL && !e.args) return undefined
+    return `only the ${SLACK_SKILL} skill, without arguments, is available for a Slack member's request`
   }
   if (e.tool === SLACK_POST) {
     const thread = permalinkThread(e.permalink)

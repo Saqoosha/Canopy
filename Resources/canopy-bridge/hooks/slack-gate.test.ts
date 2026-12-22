@@ -766,6 +766,19 @@ test('a member\'s edit may not touch what steers later sessions or the deploy, o
   expect(denied(await $.tool.call({ tool: 'MultiEdit', file_path: `${CWD}/site/a.css`, edits: [] }))).toBe(false)
 })
 
+test('an allowed member\'s turn may read the skill on how to reply, and no other', async ($, on) => {
+  engine(on, { answer: 'CHANGE_REQUEST RELATED' })
+  const skill = call => $.tool.call({ tool: 'Skill', ...call })
+  await $.prompt.submit({ text: slack })
+  expect(denied(await skill({ skill: 'saqoolaude' }))).toBe(true)
+  await $.prompt.submit({ text: 'go', origin: typed })
+  await allowed($)
+  expect(denied(await skill({ skill: 'saqoolaude' }))).toBe(false)
+  for (const call of [{ skill: 'saqoolaude', args: 'x' }, { skill: 'other:saqoolaude' }, { skill: 'ship-it' }, { skill: 'slack-allow' }, {}]) {
+    expect(denied(await skill(call))).toBe(true)
+  }
+})
+
 test('a reply goes only back into its own thread, plainly', async ($, on) => {
   engine(on, { answer: 'CHANGE_REQUEST RELATED' })
   await allowed($)
