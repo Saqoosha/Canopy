@@ -10,6 +10,10 @@ import Foundation
 /// The composer's `onKeyDown` accepts the suggestion on a Tab keydown without
 /// checking `isTrusted`.
 ///
+/// The extension hides the pill while the composer lacks focus, so a click that
+/// activates the pane or focuses the composer reveals it under the pointer.
+/// Only a press on a pill that was already showing counts.
+///
 /// Mirror clients receive this script too.
 enum SuggestionPillScript {
     static let javascript = """
@@ -31,14 +35,23 @@ enum SuggestionPillScript {
         }
         return null;
       }
+      // Activating a pane can focus the page before its mousedown arrives, so the
+      // pill can already be there at the press. 500 ms also covers a double-click.
+      let focusedAt = -Infinity;
+      addEventListener('focus', () => { focusedAt = performance.now(); }, true);
+      let armed = false;
+      addEventListener('pointerdown', (e) => {
+        armed = !!pillAt(e) && e.timeStamp - focusedAt > 500;
+      }, true);
       // Keep the caret from moving (and the phone's keyboard where it is).
       for (const type of ['pointerdown', 'mousedown']) {
         addEventListener(type, (e) => {
-          if (pillAt(e)) e.preventDefault();
+          if (armed && pillAt(e)) e.preventDefault();
         }, true);
       }
       addEventListener('click', (e) => {
-        const hit = pillAt(e);
+        const hit = armed ? pillAt(e) : null;
+        armed = false;
         if (!hit) return;
         const { composer } = hit;
         e.preventDefault();
