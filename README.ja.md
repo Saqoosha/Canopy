@@ -182,7 +182,7 @@ CANOPY_RUN_LOGIC_PROBE=1 ./build/Build/Products/Debug/Canopy.app/Contents/MacOS/
 
 ```bash
 # フルリリース: ビルド、署名、公証、DMG、GitHub Release、Sparkle appcast
-./scripts/release.sh 1.0.2
+MODEL_NAME="Opus 5.6" ./scripts/release.sh 1.0.2
 
 # appcast のみ更新 (GitHub Release のノート編集後)
 ./scripts/update_appcast.sh 1.0.2

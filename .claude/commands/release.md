@@ -38,7 +38,7 @@ Examples:
 MODEL_NAME="<your model name>" ./scripts/release.sh <new_version>
 ```
 
-Set `MODEL_NAME` to your actual model name (e.g., "Opus 4.6", "Sonnet 4.5") for the Co-Authored-By line in the commit message.
+Set `MODEL_NAME` to your actual model name (e.g., "Opus 5.6") for the Co-Authored-By line in the commit message. The script stops if it is missing.
 
 This builds, notarizes, creates DMG, commits, tags, and creates GitHub Release.
 

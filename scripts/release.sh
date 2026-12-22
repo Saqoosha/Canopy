@@ -6,8 +6,8 @@ BUILD_DIR="${ROOT_DIR}/build"
 SPARKLE_BIN="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
 
 usage() {
-  echo "Usage: $0 <version>"
-  echo "Example: $0 1.0.1"
+  echo "Usage: MODEL_NAME=<model> $0 <version>"
+  echo "Example: MODEL_NAME=\"Opus 5.6\" $0 1.0.1"
   exit 1
 }
 
@@ -22,6 +22,12 @@ TAG="v${VERSION}"
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Error: Invalid version format. Use X.Y.Z (e.g., 1.0.1)"
   exit 1
+fi
+
+# No default: a hardcoded model name goes stale and misattributes the release commit.
+if [[ -z "${MODEL_NAME:-}" ]]; then
+  echo "Error: MODEL_NAME is not set. It goes into the commit's Co-Authored-By line."
+  usage
 fi
 
 cd "$ROOT_DIR"
@@ -54,7 +60,7 @@ jj describe -m "Release ${VERSION}
 
 - Bump version to ${VERSION} (build ${NEW_BUILD})
 
-Co-Authored-By: Claude ${MODEL_NAME:-Opus 4.6} <noreply@anthropic.com>"
+Co-Authored-By: Claude ${MODEL_NAME} <noreply@anthropic.com>"
 
 # Move main bookmark to current commit and push
 jj bookmark set main -r @
