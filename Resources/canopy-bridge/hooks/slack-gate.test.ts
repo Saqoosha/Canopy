@@ -774,7 +774,7 @@ test('an allowed member\'s turn may read the skill on how to reply, and no other
   await $.prompt.submit({ text: 'go', origin: typed })
   await allowed($)
   expect(denied(await skill({ skill: 'saqoolaude' }))).toBe(false)
-  for (const call of [{ skill: 'saqoolaude', args: 'x' }, { skill: 'other:saqoolaude' }, { skill: 'ship-it' }, { skill: 'slack-allow' }, {}]) {
+  for (const call of [{ skill: 'saqoolaude', args: 'x' }, { skill: 'saqoolaude', command: 'ship-it' }, { skill: 'other:saqoolaude' }, { skill: 'ship-it' }, { skill: 'slack-allow' }, {}]) {
     expect(denied(await skill(call))).toBe(true)
   }
 })

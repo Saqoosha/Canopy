@@ -600,7 +600,7 @@ async function grantedDenial($, e, grant) {
     return why ?? await bashDenial($, e, now, root, here, await readCommands($, root))
   }
   if (e.tool === 'Skill') {
-    if (e.skill === SLACK_SKILL && !e.args) return undefined
+    if (e.skill === SLACK_SKILL && e.command === undefined && !e.args) return undefined
     return `only the ${SLACK_SKILL} skill, without arguments, is available for a Slack member's request`
   }
   if (e.tool === SLACK_POST) {
