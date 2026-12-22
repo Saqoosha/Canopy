@@ -4,6 +4,7 @@
 // in extension.js (2.1.319) but nothing calls it, so the shim writes `set_cwd` itself.
 
 const { StringDecoder } = require("node:string_decoder");
+const { tapReadImages } = require("./read-images.js");
 
 // Every CLI spawned, newest last. The extension also starts a short-lived one (cwd
 // `untrusted-start`) after the session's, so "the last spawn" can be a dead process.
@@ -41,6 +42,7 @@ function trackCliSpawn(child_process) {
       cliChildren = cliChildren.filter(isRunning).concat(child);
       const cwd = options && options.cwd != null ? String(options.cwd) : "";
       if (cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() === SPARE_CWD) spares.add(child);
+      tapReadImages(child.stdout);
       const stdin = child.stdin;
       if (stdin && typeof stdin.write === "function") {
         const origWrite = stdin.write;

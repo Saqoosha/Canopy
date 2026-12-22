@@ -16266,6 +16266,77 @@ enum SidebarLogicProbe {
                    source(ShimProcess.deferringReadImagesForMirror(replay("mcp__browser__screenshot")) { other[$0] = $1 })?["data"] as? String == pixel && other.isEmpty)
         }
 
+        // Read images the extension strips from a replay come back from the transcript.
+        do {
+            func call(_ id: String, _ name: String = "Read") -> [String: Any] {
+                ["type": "assistant", "message": ["content": [["type": "tool_use", "id": id, "name": name]]]]
+            }
+            func result(_ id: String, _ content: Any) -> [String: Any] {
+                ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": id, "content": content]]]]
+            }
+            func image(_ data: String) -> [String: Any] {
+                ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": data]]
+            }
+            func text(_ text: String) -> [String: Any] { ["type": "text", "text": text] }
+            /// What a result holds, in order: a text item's text, an image's data.
+            func held(_ id: String, _ messages: [[String: Any]]) -> [String]? {
+                for message in messages {
+                    for block in (message["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [] where block["tool_use_id"] as? String == id {
+                        return (block["content"] as? [[String: Any]])?.map {
+                            $0["text"] as? String ?? ($0["source"] as? [String: Any])?["data"] as? String ?? "?"
+                        }
+                    }
+                }
+                return nil
+            }
+            let empty = [[String: Any]]()
+            let replay = [call("img"), result("img", empty), call("txt"), result("txt", "1 line"), call("kept"), result("kept", [image("k")]),
+                          call("shot", "mcp__browser__screenshot"), result("shot", empty), call("gone"), result("gone", empty),
+                          call("mixed"), result("mixed", [text("note")]), call("pdf"), result("pdf", [text("pdf read")])]
+            let wanted = ReplayImages.strippedReads(replay)
+            record("replay images: only a Read left with a list and no image is looked up",
+                   wanted == ["img", "gone", "mixed", "pdf"], "\(wanted)")
+            var blob = result("img", [image("wrong")])
+            blob["type"] = "api-request-blob"
+            let lines: [Data] = [result("img", [image("a")]), result("other", [image("o")]), result("txt", "1 line"),
+                                 result("mixed", [text("note"), image("b"), image("c")]),
+                                 result("pdf", [text("pdf read"), ["type": "document"]]), blob]
+                .compactMap { try? JSONSerialization.data(withJSONObject: $0) }
+                + [Data("{\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":\"img\",\"cont".utf8)]
+            let transcript = Data(lines.joined(separator: Data("\n".utf8)))
+            // A window smaller than a line has to grow; one larger than the file takes it whole.
+            for window in [16, 300, 1 << 20] {
+                let restored = ReplayImages.restoring(replay, images: ReplayImages.images(for: wanted, in: transcript, window: window))
+                record("replay images: each image is back in its own result, after its text (window \(window))",
+                       held("img", restored) == ["a"] && held("mixed", restored) == ["note", "b", "c"]
+                           && held("pdf", restored) == ["pdf read"] && held("gone", restored) == [] && held("shot", restored) == []
+                           && held("kept", restored) == ["k"], "\(String(describing: held("img", restored))) \(String(describing: held("mixed", restored)))")
+            }
+
+            // Through the shim: the session the page asked for, and only for a conversation.
+            let sessionId = UUID().uuidString.lowercased()
+            let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects/-canopy-probe-images-\(sessionId)")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try? transcript.write(to: folder.appendingPathComponent("\(sessionId).jsonl"))
+            let shim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+            let client = ProbeRecordingSink()
+            shim.attachMirror(client)
+            func answered(_ request: [String: Any]) -> [String]? {
+                let requestId = UUID().uuidString
+                shim.receiveFromMirror(["type": "request", "requestId": requestId, "request": request], from: client)
+                shim._probeFromExtension(["type": "response", "requestId": requestId,
+                                          "response": ["type": "x_response", "messages": replay] as [String: Any]])
+                let response = (client.frames.last?["message"] as? [String: Any])?["response"] as? [String: Any]
+                return held("mixed", response?["messages"] as? [[String: Any]] ?? [])
+            }
+            record("replay images: a client gets them for the session it asked for",
+                   answered(["type": "get_session_request", "sessionId": sessionId]) == ["note", "b", "c"])
+            record("replay images: a subagent's transcript is not looked up in the session's",
+                   answered(["type": "get_subagent_transcript", "sessionId": sessionId]) == ["note"])
+            shim.detachMirror(client)
+        }
+
         // Shim stdout line assembly: lines split across chunks, several per chunk, and a partial tail.
         do {
             var assembler = NDJSONLineAssembler()

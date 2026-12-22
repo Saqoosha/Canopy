@@ -2644,6 +2644,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// The `get_session_request`s in flight that load this conversation from its end.
     private var openingReplayIds: Set<String> = []
 
+    /// Which session each `get_session_request` in flight asked for.
+    private var replaySessionIds: [String: String] = [:]
+
     /// Not an older page (`before`), another session, or a subagent's transcript.
     nonisolated static func opensConversation(_ request: [String: Any]?, sessionId: String?) -> Bool {
         guard let request, let sessionId else { return false }
@@ -4167,6 +4170,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             if let live = channelId, let sid = dict["sessionChannelId"] as? String, sid != live,
                sid == own || (!mirrors.isEmpty && liveChannelOpen) {
                 dict["sessionChannelId"] = live
+            }
+            if let requestId = dict["requestId"] as? String, msgType == "request",
+               let request = dict["request"] as? [String: Any], request["type"] as? String == "get_session_request" {
+                replaySessionIds[requestId] = request["sessionId"] as? String
             }
             if let requestId = dict["requestId"] as? String, msgType == "request",
                Self.opensConversation(dict["request"] as? [String: Any], sessionId: activeSessionId ?? boundSession?.resumeId) {
@@ -5944,6 +5951,39 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return nested["message"] as? [String: Any]
     }
 
+    /// `ReplayImages`, on the answer to a `get_session_request` for `sessionId`; any
+    /// other payload unchanged. Nothing for an SSH session, whose transcript is on
+    /// the other machine.
+    private func restoringReadImages(_ payload: [String: Any], sessionId: String?) -> [String: Any] {
+        guard let sessionId, remoteHost == nil,
+              var inner = payload["message"] as? [String: Any], var response = inner["response"] as? [String: Any],
+              let messages = response["messages"] as? [[String: Any]] else { return payload }
+        let wanted = ReplayImages.strippedReads(messages)
+        guard !wanted.isEmpty else { return payload }
+        let path = sessionId == activeSessionId ? sessionJSONLPath()
+            : Self.jsonlPath(sessionId: sessionId, workingDirectory: workingDirectory)
+        guard let path else {
+            logger.notice("replay images: no transcript for \(sessionId, privacy: .public)")
+            return payload
+        }
+        let transcript: Data
+        do {
+            transcript = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
+        } catch {
+            logger.error("replay images: transcript unreadable: \(error.localizedDescription, privacy: .public)")
+            return payload
+        }
+        let started = Date()
+        let images = ReplayImages.images(for: wanted, in: transcript)
+        logger.notice("replay images: restored \(images.count, privacy: .public) of \(wanted.count, privacy: .public) from \(transcript.count, privacy: .public) bytes in \(Int(Date().timeIntervalSince(started) * 1000), privacy: .public) ms")
+        guard !images.isEmpty else { return payload }
+        response["messages"] = ReplayImages.restoring(messages, images: images)
+        inner["response"] = response
+        var restored = payload
+        restored["message"] = inner
+        return restored
+    }
+
     private func sendToWebView(_ message: Any) {
         guard let dict = message as? [String: Any] else {
             logger.warning("sendToWebView: message is not a dictionary: \(String(describing: type(of: message)), privacy: .public)")
@@ -5954,7 +5994,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         //   Unsolicited: {type:"from-extension", message:{...}} — already wrapped
         //   Responses:   {type:"response", requestId:"...", ...} — needs wrapping
         // VSCode internally wraps ALL extension→webview messages in {type:"from-extension"}.
-        let payload: [String: Any] = dict["type"] as? String == "from-extension"
+        var payload: [String: Any] = dict["type"] as? String == "from-extension"
             ? dict
             : ["type": "from-extension", "message": dict] as [String: Any]
 
@@ -5979,6 +6019,11 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             syncTodo(replayed: messages)
         }
 
+        let replaySession = ((payload["message"] as? [String: Any])?["requestId"] as? String).flatMap {
+            replaySessionIds.removeValue(forKey: $0)
+                ?? ($0.hasPrefix(Self.mirrorPrefetchPrefix) ? activeSessionId ?? resumeSessionId : nil)
+        }
+
         // A response goes only to the webview that asked. Broadcasting it
         // makes every other webview log `No handler for response`; the
         // extension does the same for a stray second `response` from a
@@ -5991,7 +6036,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             remoteMcpAuthRequests[requestId] = nil
             switch owner {
             case .primary:
-                if let webView { post(Self.retargeted(payload, from: channelId, to: primaryOwnChannel), to: webView) }
+                if let webView {
+                    post(Self.retargeted(restoringReadImages(payload, sessionId: replaySession), from: channelId, to: primaryOwnChannel), to: webView)
+                }
             case .mirror(let key):
                 if let target = mirrors[key]?.sink {
                     var payload = addingBoundSessionIfMissing(payload)
@@ -6000,6 +6047,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     if let connection = target as? MirrorConnection {
                         let session = boundSession?.resumeId ?? ""
                         var replay = Self.trimmingReplayForMirror(payload, keepUserTurns: Self.replayTurnLimit(isMacClient: connection.isMacClient))
+                        // After the trim, so only the turns this client gets are looked up.
+                        replay = restoringReadImages(replay, sessionId: replaySession)
                         if Self.defersReplayImages(isMacClient: connection.isMacClient, fetchesImages: connection.fetchesImages) {
                             replay = Self.deferringReadImagesForMirror(replay) { id, source in
                                 MirrorImageStore.put(key: MirrorImageStore.key(sessionId: session, image: id), source: source)
@@ -6009,7 +6058,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                         shaped = Self.fittingReplay(replay, client: connection.isMacClient ? "a Mac client" : "a phone")
                     } else {
                         // The in-process mirror window is a plain webview on this Mac: no wire to save, no asset handler.
-                        shaped = Self.fittingReplay(payload, maxTurns: Self.mirrorReplayUserTurns, client: "a mirror window")
+                        shaped = Self.fittingReplay(restoringReadImages(payload, sessionId: replaySession), maxTurns: Self.mirrorReplayUserTurns, client: "a mirror window")
                     }
                     post(Self.retargeted(shaped, from: channelId, to: mirrors[key]?.channelId), to: target)
                 } else {
@@ -6030,6 +6079,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             return
         }
 
+        payload = restoringReadImages(payload, sessionId: replaySession)
         // Before the guard, so the filter has seen the launch when a mirror attaches later.
         let mirrorsReceive = Self.ioMessage(in: payload).map { mirrorSubagentFilter.observe($0) } ?? true
         // Before the guard: a headless session with its phone gone is exactly when the ring must keep recording.

@@ -1,6 +1,7 @@
 "use strict";
 
 const { writeStdout } = require("./protocol.js");
+const { restoreReadImages } = require("./read-images.js");
 const {
   EventEmitter,
   Disposable,
@@ -345,7 +346,7 @@ function createWindow() {
 
     const webview = {
       postMessage(posted) {
-        const message = joinMessageParts(posted);
+        const message = restoreReadImages(joinMessageParts(posted));
         // Since 2.1.331 a `true` here makes the extension start a new conversation's CLI before
         // the page's `init`. A `launch_claude` that resumes, or brings its own channel, discards
         // that CLI and starts another, running SessionStart hooks twice. The page ignores the message.
