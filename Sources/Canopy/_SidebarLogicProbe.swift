@@ -7055,6 +7055,45 @@ enum SidebarLogicProbe {
                ShimProcess.extractToolResultText(missingTextField) == "kept",
                "got=\(ShimProcess.extractToolResultText(missingTextField))")
 
+        // A launch that errored never ran, so nothing later can clear it.
+        do {
+            let shim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+            func feed(_ io: [String: Any]) {
+                shim.trackWorkingState(["type": "from-extension", "message": ["type": "io_message", "message": io] as [String: Any]])
+            }
+            func launch(_ id: String, parent: Any = NSNull()) {
+                feed(["type": "assistant", "parent_tool_use_id": parent, "message": ["content": [[
+                    "type": "tool_use", "id": id, "name": "Bash",
+                    "input": ["command": "sleep 60", "run_in_background": true] as [String: Any],
+                ] as [String: Any]]] as [String: Any]])
+            }
+            func answer(_ id: String, _ text: String, isError: Bool, parent: Any = NSNull()) {
+                feed(["type": "user", "parent_tool_use_id": parent, "message": ["content": [[
+                    "type": "tool_result", "tool_use_id": id, "content": text, "is_error": isError,
+                ] as [String: Any]]] as [String: Any]])
+            }
+            let denied = "The server-side auto mode classifier gave no verdict"
+            // Start the turn first: that transition bulk-clears when there is no transcript.
+            feed(["type": "stream_event", "event": ["type": "message_start"]])
+            launch("toolu_RUNS")
+            answer("toolu_RUNS", launchAck, isError: false)
+            launch("toolu_DENIED")
+            let before = shim.backgroundTaskCount
+            answer("toolu_DENIED", denied, isError: true)
+            record("bg failed launch: an errored launch is dropped and a running one stays",
+                   before == 2 && shim.backgroundTaskCount == 1, "before=\(before) after=\(shim.backgroundTaskCount)")
+            launch("toolu_SUBDENIED", parent: "toolu_PARENT")
+            let subBefore = shim.backgroundTaskCount
+            answer("toolu_SUBDENIED", denied, isError: true, parent: "toolu_PARENT")
+            record("bg failed launch: a subagent's errored launch is dropped too",
+                   subBefore == 2 && shim.backgroundTaskCount == 1, "before=\(subBefore) after=\(shim.backgroundTaskCount)")
+            launch("toolu_ODD")
+            answer("toolu_ODD", "no task id here", isError: false)
+            answer("toolu_RUNS", launchAck, isError: true)
+            record("bg failed launch: only an error without a task id drops a launch",
+                   shim.backgroundTaskCount == 2, "after=\(shim.backgroundTaskCount)")
+        }
+
         // MARK: - Bg Agent completion timing (issue #91)
         // Pure SubagentTracker state machine: bg rows must stay running past
         // the parent turn's `result`, and finish only via `completeIfPresent`
