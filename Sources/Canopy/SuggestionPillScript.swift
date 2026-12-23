@@ -36,13 +36,14 @@ enum SuggestionPillScript {
         return null;
       }
       // Activating a pane can focus the page before its mousedown arrives, so the
-      // pill can already be there at the press. 500 ms also covers a double-click.
+      // pill can already be there at the press. `timeStamp` is when the press
+      // happened, not when it arrived, so that press still predates the focus.
       let focusedAt = -Infinity;
       addEventListener('focus', () => { focusedAt = performance.now(); }, true);
       let armed = false;
       let touch = false;
       addEventListener('pointerdown', (e) => {
-        armed = !!pillAt(e) && e.timeStamp - focusedAt > 500;
+        armed = !!pillAt(e) && e.timeStamp > focusedAt;
         touch = e.pointerType === 'touch';
       }, true);
       // Keep the caret from moving (and the phone's keyboard where it is).
