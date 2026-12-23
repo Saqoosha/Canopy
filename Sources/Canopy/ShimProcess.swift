@@ -8489,6 +8489,31 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         refreshWaitingState()
     }
 
+    /// Drop pending launches whose `tool_result` is an error: a permission
+    /// denial, a hook block or a failed auto mode check means the command never
+    /// ran, so neither a completion marker nor a `TaskStop` will ever clear it.
+    /// An error that still carries a task id did start something and stays.
+    private func dropFailedLaunches(in content: [[String: Any]]) {
+        var dropped: [String] = []
+        var subagentTransitioned = false
+        for block in content {
+            guard block["type"] as? String == "tool_result",
+                  block["is_error"] as? Bool == true,
+                  let id = block["tool_use_id"] as? String,
+                  pendingBackgroundTaskIds[id] != nil,
+                  Self.extractLaunchAckTaskId(Self.extractToolResultText(block)) == nil
+            else { continue }
+            pendingBackgroundTaskIds.removeValue(forKey: id)
+            bgTaskIdMap.removeValue(forKey: id)
+            if subagentTracker.completeIfPresent(id: id, at: Date()) { subagentTransitioned = true }
+            dropped.append(id)
+        }
+        guard !dropped.isEmpty else { return }
+        if subagentTransitioned { statusBarData?.subagents = subagentTracker.rows }
+        logger.notice("[bg] launch failed, dropped ids=\(dropped.joined(separator: ","), privacy: .public) remaining=\(self.pendingBackgroundTaskIds.count, privacy: .public)")
+        refreshWaitingState()
+    }
+
     /// Process top-level `user` io_messages that carry `tool_result` blocks.
     /// Two jobs: (1) capture the CLI `task_id` from a bg-launch ack so
     /// `bgTaskIdMap` can reverse-lookup later TaskStops; (2) safety-net
@@ -8504,12 +8529,14 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// is also a no-op: only the array-of-blocks shape carries
     /// tool_results.
     private func processUserToolResults(_ ioMsg: [String: Any]) {
-        // JSON `null` deserializes as NSNull — use `is String` so a top-level
-        // message carrying `"parent_tool_use_id": null` is not skipped.
-        if ioMsg["parent_tool_use_id"] is String { return }
         guard let userMsg = ioMsg["message"] as? [String: Any],
               let content = userMsg["content"] as? [[String: Any]]
         else { return }
+        // Before the subagent gate: a subagent's launches are pending too.
+        dropFailedLaunches(in: content)
+        // JSON `null` deserializes as NSNull — use `is String` so a top-level
+        // message carrying `"parent_tool_use_id": null` is not skipped.
+        if ioMsg["parent_tool_use_id"] is String { return }
 
         // Hoisted out of the loop: `refreshWaitingState()` also arms and tears
         // down the idle backstop, so calling it per block would churn timer
