@@ -1,8 +1,7 @@
 name: CI
 
+# No push trigger: PRs run on the merge ref. Dispatch it to check main.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,11 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Cancel superseded PR runs, but never a push to main — otherwise two
-  # merges in quick succession leave the first commit on main with no
-  # completed CI run.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Run by the macOS job, on the system Python a Mac has, rather than by the shim job.
@@ -204,7 +200,7 @@ jobs:
       #
       # Worth stating once here because it is the ongoing cost rather than
       # the rationale: once slack exists the warning fires on EVERY later
-      # run, on main and on unrelated PRs, until someone raises the number.
+      # run, on unrelated PRs too, until someone raises the number.
       # That persistence is the mechanism, not a side effect of it.
       #
       # MAX_DURATION_MS catches a second exit-0 regression, measured during
