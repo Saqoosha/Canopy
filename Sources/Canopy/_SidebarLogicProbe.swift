@@ -111,6 +111,7 @@ enum SidebarLogicProbe {
         section28()
         section29()
 
+        // CI parses this line; keep the format in step with the awk in ci.yml.
         lines.append("--- \(pass) passed, \(fail) failed ---")
         return (lines.joined(separator: "\n"), fail)
     }
@@ -13337,18 +13338,6 @@ enum SidebarLogicProbe {
                    relay.localDirectory([peer]) == "/tmp/x")
         }
 
-        // Summary. Note `grep -c 'record('` does NOT equal this count: the
-        // `func record(` definition matches too, and a few call sites only
-        // fire on failure. Read the printed number, don't count the source.
-        //
-        // CI parses this line and fails the job when `pass` drops
-        // below `EXPECTED_ASSERTIONS` in .github/workflows/ci.yml — the exit
-        // code cannot tell "every assertion passed" from "half of them never
-        // ran", and this function is long enough that a dropped block is a
-        // realistic way to lose coverage silently. Removing assertions on
-        // purpose means lowering that number in the same commit; adding them
-        // needs no change. Keep the format in step with the awk there.
-        //
         // MARK: - Session title generation (out-of-session route)
         //
         // Every bound below is derived from the production constant. The two
@@ -14760,9 +14749,8 @@ enum SidebarLogicProbe {
                 return out as Data
             }
 
-            // **`return` してはいけない。** ここは `runAllTests` の中なので、
-            // 早期 return はプローブ全体を打ち切って以降のアサーションを
-            // 黙って消す —— テスト数が減るだけで、理由はどこにも出ない。
+            // **`return` してはいけない。** このセクションの
+            // 残りのアサーションが黙って消える。
             let wide = makePNG(width: 1440, height: 900)
             record("image: fixture PNG could be built", wide != nil, "makePNG returned nil")
             if let wide {

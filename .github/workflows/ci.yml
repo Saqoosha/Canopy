@@ -341,6 +341,18 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
           restore-keys: spm-${{ runner.os }}-
 
+      # The assertion floor cannot see a new section that nothing calls.
+      - name: Assert every probe section is called once
+        run: |
+          f=Sources/Canopy/_SidebarLogicProbe.swift
+          defined=$(sed -nE 's/^    private static func (section[0-9]+)\(\).*/\1/p' "$f" | sort)
+          called=$(sed -nE 's/^        (section[0-9]+)\(\)$/\1/p' "$f" | sort)
+          if [ -z "$defined" ] || [ "$defined" != "$called" ]; then
+            echo "::error::probe sections defined and called in runAllTests() differ:"
+            diff <(echo "$defined") <(echo "$called") || true
+            exit 1
+          fi
+
       - name: Generate Xcode project
         run: xcodegen generate
 
