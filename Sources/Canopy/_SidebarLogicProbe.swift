@@ -34,16 +34,89 @@ enum SidebarLogicProbe {
         exit(result.failures == 0 ? 0 : 1)
     }
 
+    private static var pass = 0
+    private static var fail = 0
+    private static var lines: [String] = ["=== Sidebar logic probe ==="]
+
+    private static func record(_ name: String, _ ok: Bool, _ detail: String = "") {
+        if ok { pass += 1; lines.append("  PASS \(name)") }
+        else  { fail += 1; lines.append("  FAIL \(name) — \(detail)") }
+    }
+
+    // Fixtures used by more than one section.
+    private static let now = Date()
+    private static let oneHour: TimeInterval = 3600
+    private static let cwd = URL(fileURLWithPath: "/tmp/probe")
+    private static let openA = OpenSession(
+        origin: .local(cwd),
+        resumeId: "open-A",
+        title: "Open A (newest)",
+        project: "ProjectA",
+        status: .live,
+        lastActiveAt: now
+    )
+    private static let openB = OpenSession(
+        origin: .local(cwd),
+        resumeId: "open-B",
+        title: "Open B (older)",
+        project: "ProjectB",
+        status: .live,
+        lastActiveAt: now.addingTimeInterval(-oneHour)
+    )
+    private static let cloudFresh = RemoteSession(
+        id: "session_cloudFresh",
+        summary: "Cloud fresh",
+        lastModified: now.addingTimeInterval(-oneHour * 3),
+        status: "idle",
+        repoOwner: "owner",
+        repoName: "ProjectA",
+        branch: nil,
+        kind: .web,
+        origin: nil,
+        cwd: nil
+    )
+
+    /// The assertions are split into sections because the compiler's memory use
+    /// grows faster than a function's length: as one 17,900-line function they
+    /// took 22 GB to compile, 1.2 GB as sections. Start a new section rather than
+    /// growing one past a few hundred lines, and call it here.
     static func runAllTests() -> (summary: String, failures: Int) {
-        var pass = 0
-        var fail = 0
-        var lines: [String] = ["=== Sidebar logic probe ==="]
+        section01()
+        section02()
+        section03()
+        section04()
+        section05()
+        section06()
+        section07()
+        section08()
+        section09()
+        section10()
+        section11()
+        section12()
+        section13()
+        section14()
+        section15()
+        section16()
+        section17()
+        section18()
+        section19()
+        section20()
+        section21()
+        section22()
+        section23()
+        section24()
+        section25()
+        section26()
+        section27()
+        section28()
+        section29()
 
-        func record(_ name: String, _ ok: Bool, _ detail: String = "") {
-            if ok { pass += 1; lines.append("  PASS \(name)") }
-            else  { fail += 1; lines.append("  FAIL \(name) — \(detail)") }
-        }
+        // CI parses this line; keep the format in step with the awk in ci.yml.
+        lines.append("--- \(pass) passed, \(fail) failed ---")
+        return (lines.joined(separator: "\n"), fail)
+    }
 
+    private static func section01() {
         // Webview entry directories, checked from a second process with lockf(1):
         // a live writer's directory survives the sweep, and what an exited
         // writer or a lockless leftover leaves is removed.
@@ -514,7 +587,9 @@ enum SidebarLogicProbe {
                        && ssh?.claudeAccount == nil && ssh?.permissionMode == defaultMode
                        && ssh?.resumeIdIsExistingTranscript == false)
         }
+    }
 
+    private static func section02() {
         // Peer-name pinning. Every one of these is a way a renamed session
         // silently loses its name, so each states which failure it pins.
         do {
@@ -534,26 +609,7 @@ enum SidebarLogicProbe {
         }
 
         // Synthetic data
-        let now = Date()
-        let oneHour: TimeInterval = 3600
-        let cwd = URL(fileURLWithPath: "/tmp/probe")
 
-        let openA = OpenSession(
-            origin: .local(cwd),
-            resumeId: "open-A",
-            title: "Open A (newest)",
-            project: "ProjectA",
-            status: .live,
-            lastActiveAt: now
-        )
-        let openB = OpenSession(
-            origin: .local(cwd),
-            resumeId: "open-B",
-            title: "Open B (older)",
-            project: "ProjectB",
-            status: .live,
-            lastActiveAt: now.addingTimeInterval(-oneHour)
-        )
         let recentNew = SessionEntry(
             id: "00000000-0000-0000-0000-000000000001",
             title: "Recent new",
@@ -565,18 +621,6 @@ enum SidebarLogicProbe {
             title: "Recent old",
             timestamp: now.addingTimeInterval(-oneHour * 24),
             projectDirectory: cwd
-        )
-        let cloudFresh = RemoteSession(
-            id: "session_cloudFresh",
-            summary: "Cloud fresh",
-            lastModified: now.addingTimeInterval(-oneHour * 3),
-            status: "idle",
-            repoOwner: "owner",
-            repoName: "ProjectA",
-            branch: nil,
-            kind: .web,
-            origin: nil,
-            cwd: nil
         )
         let cloudStale = RemoteSession(
             id: "session_cloudStale",
@@ -1046,7 +1090,9 @@ enum SidebarLogicProbe {
         record("metadata: array content joins into the title",
                arrayContentPath.map { ClaudeSessionHistory.title(atPath: $0) } == "first block second block",
                "got \(arrayContentPath.map { ClaudeSessionHistory.title(atPath: $0) } ?? "nil")")
+    }
 
+    private static func section03() {
         // MARK: - Remote MCP auth (a pane on another Mac's daemon)
 
         do {
@@ -1739,7 +1785,9 @@ enum SidebarLogicProbe {
                    "folder \(gapFolder) decodes to an existing directory")
         }
         try? FileManager.default.removeItem(at: gapReal)
+    }
 
+    private static func section04() {
         // A cwd that differs only by a symlink is the SAME directory, and
         // saying otherwise costs a header read and a git subprocess every
         // turn forever. Not hypothetical — `~/Documents/repos` is a symlink to
@@ -2195,7 +2243,9 @@ enum SidebarLogicProbe {
                    back?.pendingMirrorOpen == .resume,
                    "got \(String(describing: back?.pendingMirrorOpen))")
         }
+    }
 
+    private static func section05() {
         // Roster wire encoding. The six activity states are a contract with the
         // phone: renaming a case silently changes what the roster renders, and
         // nothing else in this repo would notice.
@@ -4337,7 +4387,9 @@ enum SidebarLogicProbe {
                        && MirrorOpenRequest(wire: ["kind": "new", "cwd": "tmp"]) == nil
                        && MirrorOpenRequest(wire: nil) == nil)
         }
+    }
 
+    private static func section06() {
         // Remote roster watcher: the pure halves. Frame classification copies
         // the phone's rule — a snapshot carries no `type`, an event does, and
         // an event must never decode as a snapshot with no panes.
@@ -4806,7 +4858,9 @@ enum SidebarLogicProbe {
             record("status publisher: nothing after stop",
                    sent.count == 3, "\(sent.count)")
         }
+    }
 
+    private static func section07() {
         // Roster reply routing: which open session an envelope from the phone
         // addresses, matched on `OpenSession.ID` — minted per process, so an
         // id from a previous launch must find nothing rather than fall back
@@ -5214,7 +5268,9 @@ enum SidebarLogicProbe {
             )
             record("base picker: the limit holds", capped.count == 12)
         }
+    }
 
+    private static func section08() {
         // MARK: Branch naming without a model (GitWorktree.slugFromPrompt)
         record("slug: drops filler, keeps the substance",
                GitWorktree.slugFromPrompt("Please can you fix the CI assert counts")
@@ -5624,7 +5680,9 @@ enum SidebarLogicProbe {
         record("keepsSessionWithMissingProject: unrelated dead path dropped",
                !ClaudeSessionHistory.keepsSessionWithMissingProject(
                    at: "/Volumes/Unmounted/project"))
+    }
 
+    private static func section09() {
         // The call-site composition, lifted so this seam is pinned: flipping
         // `||` to `&&` or dropping the worktree term must fail here.
         record("shouldKeepSession: live dir kept regardless of shape",
@@ -6399,7 +6457,9 @@ enum SidebarLogicProbe {
             record("move: a session the GUI first hears of keeps its count",
                    addStore.openSessions.first { $0.resumeId == "r9" }?.moveCount == 3)
         }
+    }
 
+    private static func section10() {
         // --- Open-session reorder (drag & drop) ---
         // Pure mapping: the visible (filtered) open rows after a move are
         // written back into the master array; hidden rows keep their slots.
@@ -7122,7 +7182,9 @@ enum SidebarLogicProbe {
             record("bg failed launch: only an error without a task id drops a launch",
                    shim.backgroundTaskCount == 2, "after=\(shim.backgroundTaskCount)")
         }
+    }
 
+    private static func section11() {
         // MARK: - Bg Agent completion timing (issue #91)
         // Pure SubagentTracker state machine: bg rows must stay running past
         // the parent turn's `result`, and finish only via `completeIfPresent`
@@ -7699,7 +7761,9 @@ enum SidebarLogicProbe {
                        && ShimProcess.maxOutputTokensKey(probeDir) == "statusBar.maxOutputTokens.v2./probe/dir",
                    "ctx=\(ShimProcess.contextMaxKey(probeDir)) out=\(ShimProcess.maxOutputTokensKey(probeDir))")
         }
+    }
 
+    private static func section12() {
         // MARK: - canopy-bridge context measure
         do {
             func frame(plugin: String, text: String, subtype: String = "ui_log") -> [String: Any] {
@@ -8226,7 +8290,9 @@ enum SidebarLogicProbe {
             record("worktree entry: both keys are scrubbed from an inherited environment",
                    ShimProcess.scrubbingCanopyAssignedKeys(["CANOPY_CLI_CWD": "/x", "CANOPY_WORKTREE": "/y"]).isEmpty)
         }
+    }
 
+    private static func section13() {
         // MARK: - Removed-worktree rescue
         do {
             let managed = GitWorktree.worktreesRoot.appendingPathComponent("Canopy/fix-login")
@@ -9631,7 +9697,9 @@ enum SidebarLogicProbe {
             clearPersistedFilter()
 
         }
+    }
 
+    private static func section14() {
         // MARK: - Restart session
         //
         // `restartSession` is the only route that throws a session's shim and
@@ -10422,7 +10490,9 @@ enum SidebarLogicProbe {
             record("replay keeps records beyond the immediate reply",
                    toolOut.count == 2)
         }
+    }
 
+    private static func section15() {
         // MARK: - Notification push body (roster push path)
 
         // Canopy cuts BEFORE the relay's own 3000-char cap, so Canopy's cut
@@ -10823,7 +10893,9 @@ enum SidebarLogicProbe {
                        && added?.daemonActivitySince == Date(timeIntervalSince1970: 2_000),
                    "\(String(describing: added?.attentionLine)) \(String(describing: added?.backgroundTaskCount))")
         }
+    }
 
+    private static func section16() {
         // --- ActivityClock: restamp on a group change only
         do {
             let a = UUID(), b = UUID(), gone = UUID()
@@ -11541,7 +11613,9 @@ enum SidebarLogicProbe {
                    "")
 
         }
+    }
 
+    private static func section17() {
         // --- MacroPadController.sessionId(atPaneIndex:in:) — the pane→session
         // lookup `refresh()`'s focus-change hook and `noteInteraction` both
         // resolve through, written once so they cannot drift apart.
@@ -11941,7 +12015,9 @@ enum SidebarLogicProbe {
             record("macropad chord: forged indices leave the hold itself alone",
                    forged.holdDeadline == base.addingTimeInterval(hold))
         }
+    }
 
+    private static func section18() {
         // --- The sleep clamp. It carries three promises — dark on the
         // gesture, dark through a reconnect, dark through a relaunch — of
         // which only the first is reachable here; the other two live in the
@@ -12344,7 +12420,9 @@ enum SidebarLogicProbe {
                    && MacroPadSource.local.rawValue == "local"
                    && MacroPadSource.remote(MacroPadRemoteEndpoint(host: "m", port: 1)).rawValue == "remote",
                "rawValue spelling changed")
+    }
 
+    private static func section19() {
         record("macropad source migration: legacy enabled=true becomes local",
                MacroPadSource.migrated(storedRaw: nil, storedHost: "", legacyEnabled: true) == .local,
                "expected .local")
@@ -13189,7 +13267,9 @@ enum SidebarLogicProbe {
                    clamped == .acceptEdits,
                    "got \(String(describing: clamped))")
         }
+    }
 
+    private static func section20() {
         // PeerRelay: the pure helpers that point a relayed message at its proxy.
         do {
             let relay = PeerRelay.self
@@ -13258,18 +13338,6 @@ enum SidebarLogicProbe {
                    relay.localDirectory([peer]) == "/tmp/x")
         }
 
-        // Summary. Note `grep -c 'record('` does NOT equal this count: the
-        // `func record(` definition matches too, and a few call sites only
-        // fire on failure. Read the printed number, don't count the source.
-        //
-        // CI parses this line and fails the job when `pass` drops
-        // below `EXPECTED_ASSERTIONS` in .github/workflows/ci.yml — the exit
-        // code cannot tell "every assertion passed" from "half of them never
-        // ran", and this function is long enough that a dropped block is a
-        // realistic way to lose coverage silently. Removing assertions on
-        // purpose means lowering that number in the same commit; adding them
-        // needs no change. Keep the format in step with the awk there.
-        //
         // MARK: - Session title generation (out-of-session route)
         //
         // Every bound below is derived from the production constant. The two
@@ -13690,7 +13758,9 @@ enum SidebarLogicProbe {
             record("corruption: a later write succeeds",
                    SessionTitleStore.save(title: "later", forSessionId: UUID().uuidString))
         }
+    }
 
+    private static func section21() {
         // MARK: - Rename entry points
         do {
             let snapshot = SessionTitleStore._probeSnapshot()
@@ -14131,7 +14201,9 @@ enum SidebarLogicProbe {
                        }
                    })
         }
+    }
 
+    private static func section22() {
         // MARK: - Session event extraction
         //
         // The rule most likely to regress is the `tool_result` filter: most
@@ -14650,7 +14722,9 @@ enum SidebarLogicProbe {
                    !(String(data: (try? JSONEncoder().encode(bare)) ?? Data(),
                             encoding: .utf8)?.contains("image") ?? true))
         }
+    }
 
+    private static func section23() {
         // 画像アップロードの純粋な部分。ネットワークには触らない。
         do {
             /// 単色 PNG を作る。ImageIO で作るので、リポジトリに画像を置かない。
@@ -14675,9 +14749,8 @@ enum SidebarLogicProbe {
                 return out as Data
             }
 
-            // **`return` してはいけない。** ここは `runAllTests` の中なので、
-            // 早期 return はプローブ全体を打ち切って以降のアサーションを
-            // 黙って消す —— テスト数が減るだけで、理由はどこにも出ない。
+            // **`return` してはいけない。** このセクションの
+            // 残りのアサーションが黙って消える。
             let wide = makePNG(width: 1440, height: 900)
             record("image: fixture PNG could be built", wide != nil, "makePNG returned nil")
             if let wide {
@@ -15182,7 +15255,9 @@ enum SidebarLogicProbe {
                    RemoteSessionHistory.resolvedPath(
                        fromLine: line(realId, "1", [userRecord])) == nil)
         }
+    }
 
+    private static func section24() {
         // MARK: - Inherited-environment scrub (issue #197)
         //
         // The membership rule is what these pin, not the list's contents: every
@@ -15607,7 +15682,9 @@ enum SidebarLogicProbe {
                ShimProcess.phoneReplyBlockingReason(shimIsLive: false, permissionOutstanding: true, awaitingAnswer: true)?.code == .dead
                    && ShimProcess.phoneReplyBlockingReason(shimIsLive: true, permissionOutstanding: true, awaitingAnswer: true)?.code == .permissionPending
                    && ShimProcess.phoneReplyBlockingReason(shimIsLive: true, permissionOutstanding: false, awaitingAnswer: true)?.code == .asking)
+    }
 
+    private static func section25() {
         // MARK: - Phone reply disposition (what the phone is actually told)
         //
         // The third and last lift in this feature, for the reason the first
@@ -16220,7 +16297,9 @@ enum SidebarLogicProbe {
         } catch {
             record("account fixtures: setup failed", false, "\(error)")
         }
+    }
 
+    private static func section26() {
         // MARK: - Launch-time usage fetch
         //
         // `ClaudeUsageDirect.rateLimits(fromRawUsage:)` mirrors the CLI's
@@ -16664,7 +16743,9 @@ enum SidebarLogicProbe {
             record("mirror wire buffer: the server side refuses a Z frame outright",
                    server.append(framed) == nil)
         }
+    }
 
+    private static func section27() {
         // Live mirror access: the password compare, the bind-address filter, and the string the phone pastes.
         do {
             record("mirror password: an identical token matches", MirrorAccess.tokensMatch("abc123", "abc123"))
@@ -17089,7 +17170,9 @@ enum SidebarLogicProbe {
                    ExtensionCleanup.removable(installed: installed, in: dir, psOutput: nil).isEmpty
                        && ExtensionCleanup.removable(installed: installed, in: dir, psOutput: "").isEmpty)
         }
+    }
 
+    private static func section28() {
         // MARK: - Why a daemon session ended, for its clients (#278)
         record("session ended: the shim's own fatal error is what the client is told",
                ShimProcess.sessionEndedReason(fatalError: "Extension activation failed: boom", status: 1, signaled: false)
@@ -17512,7 +17595,9 @@ enum SidebarLogicProbe {
         } catch {
             record("user settings file: setup failed", false, "\(error)")
         }
+    }
 
+    private static func section29() {
         // refreshRecents: one pass at a time; each caller waits for one numbered pass.
         do {
             final class Passes {
@@ -17957,10 +18042,6 @@ enum SidebarLogicProbe {
             fresh.close()
             record("terminal drawer: closing with no shell is a no-op", !fresh.isOpen && fresh.view == nil)
         }
-
-        // Summary
-        lines.append("--- \(pass) passed, \(fail) failed ---")
-        return (lines.joined(separator: "\n"), fail)
     }
 
     /// Raw-bytes variant, for fixtures that must contain a byte sequence a

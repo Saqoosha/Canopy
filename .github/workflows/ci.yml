@@ -1,8 +1,7 @@
 name: CI
 
+# No push trigger: PRs run on the merge ref. Dispatch it to check main.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,11 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Cancel superseded PR runs, but never a push to main — otherwise two
-  # merges in quick succession leave the first commit on main with no
-  # completed CI run.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Run by the macOS job, on the system Python a Mac has, rather than by the shim job.
@@ -204,7 +200,7 @@ jobs:
       #
       # Worth stating once here because it is the ongoing cost rather than
       # the rationale: once slack exists the warning fires on EVERY later
-      # run, on main and on unrelated PRs, until someone raises the number.
+      # run, on unrelated PRs too, until someone raises the number.
       # That persistence is the mechanism, not a side effect of it.
       #
       # MAX_DURATION_MS catches a second exit-0 regression, measured during
@@ -345,6 +341,18 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
           restore-keys: spm-${{ runner.os }}-
 
+      # The assertion floor cannot see a new section that nothing calls.
+      - name: Assert every probe section is called once
+        run: |
+          f=Sources/Canopy/_SidebarLogicProbe.swift
+          defined=$(sed -nE 's/^    private static func (section[0-9]+)\(\).*/\1/p' "$f" | sort)
+          called=$(sed -nE 's/^        (section[0-9]+)\(\)$/\1/p' "$f" | sort)
+          if [ -z "$defined" ] || [ "$defined" != "$called" ]; then
+            echo "::error::probe sections defined and called in runAllTests() differ:"
+            diff <(echo "$defined") <(echo "$called") || true
+            exit 1
+          fi
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -400,7 +408,7 @@ jobs:
       # reaches the shell.
       #
       # The exit code alone is not a gate, for two separate reasons.
-      # (1) runAllTests is one ~2000-line function with no test registry —
+      # (1) runAllTests calls its sections by hand, with no test registry —
       # a flat sequence of assertions rather than cases something iterates
       # over, so nothing notices when a stretch of it stops running. Thus a
       # future early `return`, a `#if` that excludes a block, or a merge
