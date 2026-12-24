@@ -23,7 +23,7 @@ background = ndimage.gaussian_filter1d(background, 4, axis=0)[:, None, :]
 
 # Distance from the row's background, not hue: the cloth's highlighted rim is nearly white.
 distance = np.linalg.norm(source - background, axis=-1)
-labels, _ = ndimage.label(distance > 150)
+labels, _ = ndimage.label(distance > 80)
 canopy = labels == np.argmax(np.bincount(labels.ravel())[1:]) + 1
 solid = ndimage.binary_erosion(ndimage.binary_fill_holes(canopy), iterations=1)
 
