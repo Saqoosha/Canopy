@@ -400,7 +400,7 @@ jobs:
       # reaches the shell.
       #
       # The exit code alone is not a gate, for two separate reasons.
-      # (1) runAllTests is one ~2000-line function with no test registry —
+      # (1) runAllTests calls its sections by hand, with no test registry —
       # a flat sequence of assertions rather than cases something iterates
       # over, so nothing notices when a stretch of it stops running. Thus a
       # future early `return`, a `#if` that excludes a block, or a merge
