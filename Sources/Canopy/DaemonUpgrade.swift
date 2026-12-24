@@ -53,6 +53,51 @@ enum DaemonUpgrade {
     static let stateFrameType = "upgrade_state"
 }
 
+/// macOS refuses the microphone to a process whose binary an app update has moved away, whatever
+/// System Settings says: tccd cannot look up its path. The daemon is in that state from an update
+/// until its restart, and the extension reports it as "Microphone access is off".
+enum MicrophoneAfterUpdate {
+    static let message = "The microphone works again once Canopy finishes updating. "
+        + "Click “Update ready” in the sidebar, then “Restart now”."
+
+    /// The error the extension (2.1.357) closes a dictation channel with on a refusal.
+    static let extensionError = "Microphone access is denied in system settings"
+
+    /// `frame` with a microphone refusal explained by the waiting update, or `frame` unchanged.
+    /// `isPending` reads the disk, so it is evaluated only for a frame that carries a refusal.
+    static func patching(_ frame: [String: Any], isPending: @autoclosure () -> Bool) -> [String: Any] {
+        guard frame["type"] as? String == "from-extension",
+              var message = frame["message"] as? [String: Any] else { return frame }
+        switch message["type"] as? String {
+        case "close_channel":
+            guard message["error"] as? String == extensionError, isPending() else { return frame }
+            message["error"] = Self.message
+        case let kind? where kind == "response" || kind == "request":
+            guard var body = message[kind] as? [String: Any],
+                  ["init_response", "update_state"].contains(body["type"] as? String ?? ""),
+                  var state = body["state"] as? [String: Any],
+                  state["speechToTextMicDenied"] as? Bool == true, isPending() else { return frame }
+            // The webview shows its own System Settings text while this is true.
+            state["speechToTextMicDenied"] = false
+            state["speechToTextRefusal"] = Self.message
+            body["state"] = state
+            message[kind] = body
+        default:
+            return frame
+        }
+        var out = frame
+        out["message"] = message
+        return out
+    }
+
+    /// True in a daemon whose build on disk is no longer the one it runs. Only a daemon publishes
+    /// `DaemonUpgradeCenter.state`, and it does so once a minute, so the disk is read here.
+    @MainActor static var isPending: Bool {
+        guard DaemonUpgradeCenter.shared.state != nil, let onDisk = DaemonUpgrade.onDiskBuild() else { return false }
+        return onDisk != DaemonUpgrade.launchedBuild
+    }
+}
+
 /// One session holding a daemon upgrade, and why (`ShimProcess.upgradeBlocker`).
 struct UpgradeHold: Equatable {
     let key: String  // OpenSession.id, as `session_state` keys rows

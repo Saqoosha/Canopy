@@ -4187,6 +4187,35 @@ enum SidebarLogicProbe {
                        DaemonUpgrade.onDiskBuild(bundleURL: bundle) == "4242"
                            && DaemonUpgrade.onDiskBuild(bundleURL: bundle.appendingPathComponent("missing")) == nil)
             }
+            do {
+                let stateFrame = { (kind: String, type: String, denied: Bool) -> [String: Any] in
+                    ["type": "from-extension",
+                     "message": ["type": kind, kind: ["type": type, "state": ["speechToTextMicDenied": denied, "platform": "macos"]]]]
+                }
+                let state = { (frame: [String: Any], kind: String) in
+                    ((frame["message"] as? [String: Any])?[kind] as? [String: Any])?["state"] as? [String: Any]
+                }
+                let closeFrame = { (error: String) -> [String: Any] in
+                    ["type": "from-extension", "message": ["type": "close_channel", "channelId": "c", "error": error]]
+                }
+                let unchanged = { (frame: [String: Any], pending: Bool) in
+                    NSDictionary(dictionary: MicrophoneAfterUpdate.patching(frame, isPending: pending)).isEqual(to: frame)
+                }
+                for (kind, type) in [("response", "init_response"), ("request", "update_state")] {
+                    let patched = state(MicrophoneAfterUpdate.patching(stateFrame(kind, type, true), isPending: true), kind)
+                    record("mic after update: \(type) names the waiting update instead of System Settings",
+                           patched?["speechToTextMicDenied"] as? Bool == false
+                               && patched?["speechToTextRefusal"] as? String == MicrophoneAfterUpdate.message
+                               && patched?["platform"] as? String == "macos")
+                    record("mic after update: \(type) keeps a real refusal, and an allowed microphone during an update",
+                           unchanged(stateFrame(kind, type, true), false) && unchanged(stateFrame(kind, type, false), true))
+                }
+                let closed = MicrophoneAfterUpdate.patching(closeFrame(MicrophoneAfterUpdate.extensionError), isPending: true)
+                record("mic after update: a dictation refused mid-update names the update",
+                       (closed["message"] as? [String: Any])?["error"] as? String == MicrophoneAfterUpdate.message)
+                record("mic after update: a real refusal and any other dictation error pass through",
+                       unchanged(closeFrame(MicrophoneAfterUpdate.extensionError), false) && unchanged(closeFrame("other"), true))
+            }
             record("roster heartbeat: an idle Mac re-publishes well inside the 5-minute staleness line",
                    RosterPublisher.heartbeatInterval * 2 < RemoteRosterWatcher.staleThreshold)
             record("full disk access: only a permission refusal reads as missing",

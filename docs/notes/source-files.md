@@ -25,6 +25,7 @@ The per-file catalogue was dropped: open the file and read its doc comments. Onl
 - **`DaemonSupervisor` kickstarts launchd first; when it must spawn the daemon itself, it uses a plain `Process`, never `NSWorkspace.openApplication`** — LaunchServices would register it as a second instance of `sh.saqoo.Canopy`, breaking Dock relaunch and letting Sparkle quit it.
 - **A Debug build cannot reproduce the firewall drop that `MirrorRelay` works around** — the firewall matches the Debug bundle id to some other worktree copy and lets it through. A Debug E2E proves the relay switch-over only.
 - **`restart_now` (`DaemonUpgrade`) overrides the upgrade blockers and is accepted from local clients only** — a remote client's `restart: true` on attach does not block an upgrade.
+- **From an app update until its restart, the daemon is refused the microphone** whatever System Settings says: Sparkle deletes the binary it runs from, and tccd logs `proc_pidpath_audittoken() failed`. `MicrophoneAfterUpdate` rewrites the extension's refusal while that lasts. Other TCC services were not measured.
 
 ## Shim and wire
 
