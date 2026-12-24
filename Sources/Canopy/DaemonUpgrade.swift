@@ -57,8 +57,9 @@ enum DaemonUpgrade {
 /// System Settings says: tccd cannot look up its path. The daemon is in that state from an update
 /// until its restart, and the extension reports it as "Microphone access is off".
 enum MicrophoneAfterUpdate {
-    static let message = "The microphone works again once Canopy finishes updating. "
-        + "Click “Update ready” in the sidebar, then “Restart now”."
+    /// Mirrors on other Macs show it too, so it says which Mac's sidebar.
+    static let message = "Canopy was updated. The microphone stays off until its session service restarts: "
+        + "click “Update ready” in the sidebar on the Mac running this session."
 
     /// The error the extension (2.1.357) closes a dictation channel with on a refusal.
     static let extensionError = "Microphone access is denied in system settings"
