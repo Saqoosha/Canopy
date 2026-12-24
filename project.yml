@@ -85,7 +85,6 @@ targets:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
     resources:
-      - path: Sources/Canopy/Resources/Assets.xcassets
       - path: Sources/Canopy/theme-light.css
         buildPhase: resources
     dependencies:
