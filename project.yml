@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: sh.saqoo
   deploymentTarget:
     macOS: "15.0"
-  minimumXcodeGenVersion: "2.42.0"
+  minimumXcodeGenVersion: "2.45.1"
 
 packages:
   # exactVersion, not `from:`. `Package.resolved` is written inside
@@ -85,7 +85,6 @@ targets:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
     resources:
-      - path: Sources/Canopy/Resources/Assets.xcassets
       - path: Sources/Canopy/theme-light.css
         buildPhase: resources
     dependencies:
