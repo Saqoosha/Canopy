@@ -5165,6 +5165,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             }
             innerMessage = Self.strippingReplayArtifacts(innerMessage)
             innerMessage = patchAuthIfNeeded(innerMessage)
+            innerMessage = MicrophoneAfterUpdate.patching(innerMessage, isPending: MicrophoneAfterUpdate.isPending)
             // Same `from-extension` unwrap as `patchAuthIfNeeded`.
             let frame = (innerMessage["type"] as? String == "from-extension"
                 ? innerMessage["message"] as? [String: Any] : innerMessage) ?? [:]
