@@ -9,8 +9,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-// The CLI keeps re-appending both records; in 250 transcripts the last one sat within 34 KB of the end.
-const TAIL_BYTES = 256 * 1024;
+const CHUNK_BYTES = 8 * 1024 * 1024;
+const CHOSEN = '"type":"custom-title"';
+const GENERATED = '"type":"ai-title"';
 
 function resumedId(args) {
   const at = args.findIndex((arg) => arg === "--resume" || String(arg).startsWith("--resume="));
@@ -19,15 +20,26 @@ function resumedId(args) {
   return /^[0-9a-f-]{36}$/i.test(id ?? "") ? id : null;
 }
 
-function readTail(file) {
+// Which of `needles` the file holds. The whole file is read: a record can sit megabytes
+// from the end. Quotes inside a message are escaped, so only a real record matches.
+function findRecords(file, needles) {
+  const found = new Set();
+  const overlap = Math.max(...needles.map((needle) => needle.length)) - 1;
+  const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
   const fd = fs.openSync(file, "r");
   try {
-    const { size } = fs.fstatSync(fd);
-    const buffer = Buffer.alloc(Math.min(size, TAIL_BYTES));
-    return buffer.toString("utf8", 0, fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length));
+    let kept = 0;
+    let read;
+    while ((read = fs.readSync(fd, buffer, kept, buffer.length - kept, null)) > 0) {
+      const view = buffer.subarray(0, kept + read);
+      for (const needle of needles) if (view.includes(needle)) found.add(needle);
+      kept = Math.min(overlap, view.length);
+      buffer.copy(buffer, 0, view.length - kept, view.length);
+    }
   } finally {
     fs.closeSync(fd);
   }
+  return found;
 }
 
 // True when the CLI would take its generated title back as the name. A `custom-title`
@@ -38,9 +50,9 @@ function resumesGeneratedTitle(id, configDir) {
   for (const dir of fs.readdirSync(projects)) {
     const file = path.join(projects, dir, `${id}.jsonl`);
     if (!fs.existsSync(file)) continue;
-    const tail = readTail(file);
-    if (tail.includes('"type":"custom-title"')) return false;
-    generated ||= tail.includes('"type":"ai-title"');
+    const found = findRecords(file, [CHOSEN, GENERATED]);
+    if (found.has(CHOSEN)) return false;
+    generated ||= found.has(GENERATED);
   }
   return generated;
 }

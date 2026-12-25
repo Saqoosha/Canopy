@@ -47,9 +47,16 @@ test("a resume that would bring a generated title back gets a folder name", (t) 
   assert.match(spawnCli(t, { transcript: AI, args: ["--resume", ID], cwd: "/x/日本" }).seen.env.CLAUDE_CODE_SESSION_NAME, /^claude-[0-9a-f]{4}$/);
 });
 
-test("the title is found at the end of a long transcript", (t) => {
-  const { seen } = spawnCli(t, { transcript: '{"type":"user"}\n'.repeat(40000) + AI });
-  assert.match(seen.env.CLAUDE_CODE_SESSION_NAME, /^tainy-pilot-x-/);
+test("both records are found anywhere in a long transcript", (t) => {
+  const filler = '{"type":"user"}\n'.repeat(600000); // over one 8 MB read
+  assert.match(spawnCli(t, { transcript: AI + filler }).seen.env.CLAUDE_CODE_SESSION_NAME, /^tainy-pilot-x-/);
+  assert.match(spawnCli(t, { transcript: filler + AI }).seen.env.CLAUDE_CODE_SESSION_NAME, /^tainy-pilot-x-/);
+  assert.strictEqual(spawnCli(t, { transcript: CUSTOM + filler + AI }).seen.env.CLAUDE_CODE_SESSION_NAME, undefined);
+});
+
+test("a record split across two reads is found", (t) => {
+  const transcript = "x".repeat(8 * 1024 * 1024 - 10) + AI;
+  assert.match(spawnCli(t, { transcript }).seen.env.CLAUDE_CODE_SESSION_NAME, /^tainy-pilot-x-/);
 });
 
 test("a name the user chose is left to the CLI", (t) => {
