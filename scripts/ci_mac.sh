@@ -8,7 +8,7 @@
 #   scripts/ci_mac.sh [commit]          the same, without posting
 #   scripts/ci_mac.sh --here            check this checkout as it is, everything (GitHub's job)
 #
-# It builds and runs the commit's code on this Mac: read a stranger's PR before using it on one.
+# It builds and runs the commit's code on this Mac: never use it on a PR from a fork.
 set -euo pipefail
 
 # Floors equal the current counts, so a section or test that stops running turns this red.
@@ -17,6 +17,7 @@ EXPECTED_SEARCH_TESTS=84
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATUS_NAME="Mac checks"
+DEADLINE=1800
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 fail() { echo "error: $*" >&2; exit 1; }
@@ -70,7 +71,7 @@ run_probe() {
   local status=0 passed pid watchdog
   CANOPY_RUN_LOGIC_PROBE=1 "$app/Contents/MacOS/Canopy" >"$logs/probe.log" 2>&1 &
   pid=$!
-  (for _ in $(seq 300); do sleep 1; kill -0 "$pid" 2>/dev/null || exit 0; done; kill "$pid") >/dev/null 2>&1 &
+  (for _ in $(seq 300); do sleep 1; kill -0 "$pid" 2>/dev/null || exit 0; done; kill -KILL "$pid") >/dev/null 2>&1 &
   watchdog=$!
   wait "$pid" || status=$?
   wait "$watchdog" || true
@@ -89,88 +90,96 @@ run_probe() {
 
 app_checks() { probe_sections; build_app; run_probe; }
 
-# The search tests run beside the build. Both are subshells, so `set -e` and `fail` work in them.
-run_checks() {
-  local pids="" pid ok=1
-  : >"$logs/summary"
-  if [[ "$need_search" == 1 ]]; then (search_tests >>"$logs/summary") & pids="$!"; fi
-  if [[ "$need_app" == 1 ]]; then (app_checks >>"$logs/summary") & pids="$pids $!"; fi
-  for pid in $pids; do wait "$pid" || ok=0; done
-  [[ "$ok" == 1 ]]
+# Every check on this checkout, in a temporary folder that stays when one fails.
+check_here() {
+  work=$(mktemp -d "${TMPDIR:-/tmp}/canopy-ci-run.XXXXXX")
+  logs="$work/logs"
+  mkdir "$logs"
+  derived="$work/derived"
+  app="$derived/Build/Products/Debug/Canopy.app"
+  packages="${CI_MAC_PACKAGES:-$ROOT_DIR/.spm-cache}"
+  trap finish_here EXIT
+  cd "$ROOT_DIR"
+  # Not beside the build: some search tests have time limits.
+  if [[ "${CI_MAC_SEARCH:-1}" == 1 ]]; then search_tests; else echo "search tests not needed"; fi
+  if [[ "${CI_MAC_APP:-1}" == 1 ]]; then probe_sections; build_app; run_probe; else echo "app checks not needed"; fi
+}
+
+finish_here() {
+  local rc=$?
+  # The build registers the app with LaunchServices, under the Debug build's bundle id.
+  if [[ -d "$app" ]]; then "$LSREGISTER" -u "$app" 2>/dev/null || true; fi
+  if [[ $rc -eq 0 ]]; then rm -rf "$work"; else rm -rf "$derived"; echo "logs: $logs" >&2; fi
+  exit "$rc"
 }
 
 post_status() {
   [[ "$post" == 1 ]] || return 0
-  gh api "repos/$repo/statuses/$sha" -f state="$1" -f context="$STATUS_NAME" -f description="$2" >/dev/null 2>"$logs/post.log" ||
-    { cat "$logs/post.log" >&2; echo "error: could not post the status; is $sha pushed?" >&2; return 1; }
+  gh api "repos/$repo/statuses/$sha" -f state="$1" -f context="$STATUS_NAME" -f description="$2" >/dev/null ||
+    { echo "error: could not post the status; is $sha pushed?" >&2; return 1; }
 }
-
-post=0
-here=0
-case "${1:-}" in
-  --post) post=1; shift ;;
-  --here) here=1; shift ;;
-  -*) fail "unknown option $1" ;;
-esac
-
-work=$(mktemp -d "${TMPDIR:-/tmp}/canopy-ci.XXXXXX")
-logs="$work/logs"
-mkdir "$logs"
-derived="$work/derived"
-app="$derived/Build/Products/Debug/Canopy.app"
-tree="$work/tree"
-sha=""
-posted_pending=0
 
 finish() {
   local rc=$?
-  trap - EXIT
+  trap '' INT TERM HUP
   cd "$ROOT_DIR"
-  # An interrupted run must not leave the status pending for good.
-  if [[ $rc -ne 0 && "$posted_pending" == 1 ]]; then post_status failure "Failed on a dev Mac" || true; fi
-  # The build registers the app with LaunchServices, under the Debug build's bundle id.
-  if [[ -d "$app" ]]; then "$LSREGISTER" -u "$app" 2>/dev/null || true; fi
-  if [[ -e "$tree" ]]; then git -C "$ROOT_DIR" worktree remove --force "$tree" || true; fi
-  if [[ $rc -eq 0 ]]; then rm -rf "$work"; else rm -rf "$derived"; echo "logs: $logs" >&2; fi
+  # The checks run in a process group of their own, so the build and the probe go with them.
+  if [[ -n "$child" ]] && kill -TERM -- "-$child" 2>/dev/null; then
+    sleep 2
+    kill -KILL -- "-$child" 2>/dev/null || true
+  fi
+  # Still pending here means it did not get to the end.
+  if [[ "$pending" == 1 ]]; then post_status failure "Failed on a dev Mac" || true; fi
+  if [[ -e "$tree" ]]; then git worktree remove --force "$tree" || true; fi
+  if [[ "$locked" == 1 ]]; then rm -f "$LOCK"; fi
+  rm -rf "$work"
   exit "$rc"
 }
+
+post=0
+case "${1:-}" in
+  --here) check_here; exit 0 ;;
+  --post) post=1; shift ;;
+  -*) fail "unknown option $1" ;;
+esac
+
+LOCK="${TMPDIR:-/tmp}/canopy-ci.lock"
+work=$(mktemp -d "${TMPDIR:-/tmp}/canopy-ci.XXXXXX")
+tree="$work/tree"
+child=""
+pending=0
+locked=0
 trap finish EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 
-need_app=1
-need_search=1
 cd "$ROOT_DIR"
-
-if [[ "$here" == 1 ]]; then
-  packages="$ROOT_DIR/.spm-cache"
-  run_checks
-  paste -sd, "$logs/summary"
-  exit 0
-fi
-
-packages="$HOME/Library/Caches/canopy-ci/packages"
-mkdir -p "$packages"
 sha=$(git rev-parse --verify "${1:-HEAD}^{commit}")
 git fetch -q origin main
 base=$(git merge-base origin/main "$sha")
+# In the jj checkout HEAD is main, not the PR.
+[[ "$base" != "$sha" ]] || fail "${sha:0:7} is already in origin/main; pass the PR's commit"
+echo "checking $(git log -1 --format='%h %s' "$sha")"
+if [[ "$post" == 1 ]]; then
+  repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || fail "gh could not name the repository"
+fi
+
 # Only paths known not to matter are skipped, so a new kind of file gets checked. `-z`, because
-# git quotes unusual names otherwise. An empty diff leaves both at 0.
+# git quotes unusual names otherwise.
 need_app=0
 need_search=0
-git diff -z --name-only --no-renames "$base" "$sha" >"$logs/changed"
+mac_tests=" $(git show "$sha:.github/workflows/ci.yml" | sed -n 's/^  MACOS_TEST_FILES: "\(.*\)"/\1/p') "
+git diff -z --name-only --no-renames "$base" "$sha" >"$work/changed"
 while IFS= read -r -d '' file; do
+  if [[ "$mac_tests" == *" $file "* ]]; then need_search=1; continue; fi
   case "$file" in
     Resources/vscode-shim/*) ;;
     Resources/*) need_app=1; need_search=1 ;;
     Sources/* | project.yml) need_app=1 ;;
-    test/find-sessions* | .github/*) need_search=1 ;;
+    .github/*) need_search=1 ;;
     test/* | docs/* | images/* | *.md) ;;
     *) need_app=1; need_search=1 ;;
   esac
-done <"$logs/changed"
-
-repo=""
-if [[ "$post" == 1 ]]; then repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null); fi
+done <"$work/changed"
 
 if [[ "$need_app$need_search" == 00 ]]; then
   post_status success "Nothing to check: no change here affects the Mac app"
@@ -179,16 +188,35 @@ if [[ "$need_app$need_search" == 00 ]]; then
 fi
 
 post_status pending "Running on a dev Mac"
-posted_pending=$post
+pending=$post
 
-# Merged with main, like GitHub's PR job, and a clean checkout, so no local file helps it pass.
+# One run at a time: the probe writes real UserDefaults, and the package cache is shared.
+until shlock -f "$LOCK" -p $$; do
+  [[ -n "${told:-}" ]] || echo "waiting for another run"
+  told=1
+  sleep 3
+done
+locked=1
+
+# A clean checkout merged with main, like GitHub's PR job.
 git worktree add -q --detach "$tree" "$sha"
-cd "$tree"
-git merge -q --no-commit --no-ff origin/main >"$logs/merge.log" 2>&1 ||
-  { cat "$logs/merge.log" >&2; fail "origin/main does not merge cleanly into ${sha:0:7}"; }
+git -C "$tree" merge -q --no-commit --no-ff origin/main >"$work/merge.log" 2>&1 ||
+  { cat "$work/merge.log" >&2; fail "origin/main does not merge cleanly into ${sha:0:7}"; }
 
-run_checks
-summary=$(paste -sd, "$logs/summary")
+# The merged tree's own copy, so its floors apply and not this checkout's.
+set -m
+CI_MAC_APP=$need_app CI_MAC_SEARCH=$need_search CI_MAC_PACKAGES="$HOME/Library/Caches/canopy-ci/packages" \
+  "$tree/scripts/ci_mac.sh" --here >"$work/summary" &
+child=$!
+set +m
+for ((i = 0; i < DEADLINE; i++)); do
+  kill -0 "$child" 2>/dev/null || break
+  sleep 1
+done
+((i < DEADLINE)) || fail "not finished after $DEADLINE seconds"
+wait "$child" || fail "${sha:0:7} failed"
+
+summary=$(paste -sd, "$work/summary")
 post_status success "Passed: ${summary//,/, }"
-posted_pending=0
+pending=0
 echo "passed: ${summary//,/, }"

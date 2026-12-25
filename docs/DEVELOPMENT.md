@@ -293,7 +293,7 @@ node --test --test-timeout 120000 test/shim-integration.test.js
 CANOPY_RUN_LOGIC_PROBE=1 ./build/Build/Products/Debug/Canopy.app/Contents/MacOS/Canopy
 ```
 
-Every file under `test/` must appear in one of `CI_TEST_FILES`, `EXCLUDED_TEST_FILES` or `NON_TEST_FILES` in `.github/workflows/ci.yml`, and CI asserts count floors. See `docs/notes/testing.md`.
+Every file under `test/` must appear in one of the file lists in `.github/workflows/ci.yml`. The checks that need a Mac run with `scripts/ci_mac.sh`. See `docs/notes/testing.md`.
 
 ### Shim module structure
 

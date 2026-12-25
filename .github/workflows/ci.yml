@@ -4,6 +4,10 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to check merged with main; empty checks the chosen branch"
+        type: number
 
 # Nothing here writes; the token is only used to fetch (actions/checkout
 # and actions/setup-node both take it). Without this block both jobs
@@ -193,10 +197,7 @@ jobs:
       #
       # A floor only ratchets when a human raises it, so slack accumulates
       # silently, and the drift `::warning::` below is what makes it visible
-      # (issue #120). The probe job's floor comment carries the full account
-      # — the measured accident, and why this warns instead of failing — and
-      # is the copy to edit; the same story told twice in one file is how the
-      # two copies came to contradict each other on when it happened.
+      # (issue #120).
       #
       # Worth stating once here because it is the ongoing cost rather than
       # the rationale: once slack exists the warning fires on EVERY later
@@ -258,7 +259,7 @@ jobs:
           echo "$passed tests passed in ${duration}ms (floor $EXPECTED_TESTS, ceiling ${MAX_DURATION_MS}ms)"
 
   # By hand only: GitHub's macOS runners often never arrive, and the job is then cancelled
-  # after 15 minutes. PRs get the same checks from a dev Mac (scripts/ci_mac.sh --post).
+  # after 15 minutes. For our own PRs, run scripts/ci_mac.sh --post on a dev Mac.
   mac-checks:
     name: Mac checks (GitHub runner)
     if: github.event_name == 'workflow_dispatch'
@@ -268,6 +269,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || github.ref }}
           persist-credentials: false
 
       # Printed so an image that moves the default Xcode is diagnosable from the log.
@@ -283,8 +285,9 @@ jobs:
         with:
           node-version: "20"
 
-      # Saves the clone and the artifact download. It pins nothing: project.yml pins Sparkle.
+      # Saves the clone and the artifact download. Not for a PR: its code could write into main's cache.
       - name: Cache SwiftPM checkouts
+        if: ${{ !inputs.pr }}
         uses: actions/cache@v6
         with:
           path: .spm-cache

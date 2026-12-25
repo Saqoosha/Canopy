@@ -59,7 +59,7 @@ node --test test/find-sessions.test.js                                          
 CANOPY_RUN_LOGIC_PROBE=1 ./build/Build/Products/Debug/Canopy.app/Contents/MacOS/Canopy  # Swift probe, ~3 s
 ```
 
-- **Every push to one of our own PRs needs `scripts/ci_mac.sh --post`** (build, probe, search tests, posted as the `Mac checks` status). GitHub runs only the shim tests; its macOS runners often never arrive. It skips what the changes cannot affect, so run it even for a tiny one. Never on a PR from a fork: it runs that code on this Mac. Use the manual GitHub job there.
+- **Every push to one of our own PRs needs `scripts/ci_mac.sh --post`** (build, probe, search tests, posted as the `Mac checks` status). GitHub runs only the shim tests; its macOS runners often never arrive. It skips what the changes cannot affect, so run it even for a tiny one. Never on a PR from a fork: it runs that code on this Mac. For those, start the GitHub job with the PR number (`gh workflow run ci.yml -f pr=N`).
 - CI asserts count floors (`EXPECTED_TESTS` in `ci.yml`, `EXPECTED_SEARCH_TESTS` and `EXPECTED_ASSERTIONS` in `scripts/ci_mac.sh`). Removing tests costs an edit there. When a merge conflicts on a floor, build the merged tree and read the real count. Do not pick a side.
 - Every file under `test/` must appear in one of `CI_TEST_FILES` / `MACOS_TEST_FILES` / `EXCLUDED_TEST_FILES` / `NON_TEST_FILES`.
 - A probe fixture derives production constants instead of retyping their values. It forces any live setting it depends on, and restores it in a `defer`.
