@@ -471,7 +471,7 @@ jobs:
       - name: Run logic probe
         timeout-minutes: 5
         env:
-          EXPECTED_ASSERTIONS: 3072
+          EXPECTED_ASSERTIONS: 3077
         run: |
           set -o pipefail
           status=0

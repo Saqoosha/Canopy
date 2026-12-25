@@ -96,14 +96,14 @@ final class PeerNameStore {
         /// Epoch milliseconds. Read only to break a duplicate-`sessionId`
         /// tie; see `readDirectory`.
         let startedAt: Double?
-        /// `"user"`, `"derived"`, `"collision"`, or absent. See `isPinned`.
+        /// `"user"`, `"derived"`, `"collision"`, `"auto"`, or absent. See `isPinned`.
         let nameSource: String?
     }
 
     /// One live session's published name, as read off disk.
     struct LiveName: Equatable {
         let name: String
-        /// `"user"`, `"derived"`, `"collision"`, or nil. See `isPinned`.
+        /// `"user"`, `"derived"`, `"collision"`, `"auto"`, or nil. See `isPinned`.
         let nameSource: String?
     }
 
@@ -237,11 +237,32 @@ final class PeerNameStore {
 
     @ObservationIgnored private var savedNames: [String: StoredName] = [:]
 
-    /// The name to hand a CLI at spawn for this session, if one was ever set.
-    /// `ShimProcess` reads this; nothing on screen does.
+    /// The name the user gave this session with `/rename`, if any.
     func savedName(forSessionId sessionId: String) -> String? {
         guard !sessionId.isEmpty else { return nil }
         return savedNames[sessionId]?.name
+    }
+
+    /// The name to hand a local CLI at spawn: the user's `/rename` if there was
+    /// one, else a `<folder>-<hex>` name shaped like the CLI's own derived one.
+    ///
+    /// Never "no name". Without one the CLI (measured on 2.1.357) titles the
+    /// session itself after the first turn, with the user's output style
+    /// loaded, and publishes that title as the name (`nameSource: "auto"`). A
+    /// resume brings the same title back from the transcript. A name in
+    /// `CLAUDE_CODE_SESSION_NAME` beats both, and `/rename` still beats it.
+    func spawnName(resumeId: String?, directory: URL) -> String {
+        if let resumeId, let saved = savedName(forSessionId: resumeId) { return saved }
+        return Self.defaultName(directory: directory, sessionId: resumeId ?? UUID().uuidString)
+    }
+
+    /// Four hex digits where the CLI uses two: the CLI does not rename apart
+    /// two sessions given the same name through the environment.
+    nonisolated static func defaultName(directory: URL, sessionId: String) -> String {
+        let slug = directory.lastPathComponent.lowercased()
+            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+            .joined(separator: "-")
+        return "\(slug.isEmpty ? "claude" : slug)-\(sessionId.lowercased().prefix(4))"
     }
 
     /// A corrupt blob degrades to empty and is then overwritten by the next
