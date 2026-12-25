@@ -606,25 +606,6 @@ enum SidebarLogicProbe {
             // restore is still there to drive the next one.
             record("peer pin: an absent source is not pinned",
                    !PeerNameStore.isPinned(nameSource: nil))
-            record("peer pin: the CLI's own title is not pinned",
-                   !PeerNameStore.isPinned(nameSource: "auto"))
-        }
-
-        // The name handed to a CLI that has no `/rename` to restore.
-        do {
-            let id = "8E78D026-c287-4210-996b-218bbb3b0469"
-            func name(_ folder: String) -> String {
-                PeerNameStore.defaultName(directory: URL(fileURLWithPath: "/tmp/\(folder)"), sessionId: id)
-            }
-            record("peer default: folder slug plus id prefix", name("tAIny Pilot_日本.x") == "tainy-pilot-x-8e78", name("tAIny Pilot_日本.x"))
-            record("peer default: a folder with no ASCII still gets a name", name("日本") == "claude-8e78", name("日本"))
-            let dir = URL(fileURLWithPath: "/tmp/repo")
-            let fresh = UUID().uuidString
-            record("peer spawn: a resumed session with no rename gets the default name",
-                   PeerNameStore.shared.spawnName(resumeId: fresh, directory: dir)
-                       == PeerNameStore.defaultName(directory: dir, sessionId: fresh))
-            record("peer spawn: a new session gets a name too",
-                   PeerNameStore.shared.spawnName(resumeId: nil, directory: dir).hasPrefix("repo-"))
         }
 
         // Synthetic data
