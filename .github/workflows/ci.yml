@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Run by the macOS job, on the system Python a Mac has, rather than by the shim job.
+  # Run by scripts/ci_mac.sh, on the system Python a Mac has, rather than by the shim job.
   MACOS_TEST_FILES: "test/find-sessions.test.js"
 
 jobs:
@@ -257,24 +257,12 @@ jobs:
           fi
           echo "$passed tests passed in ${duration}ms (floor $EXPECTED_TESTS, ceiling ${MAX_DURATION_MS}ms)"
 
-  logic-probe:
-    name: Swift logic probe
-    # macos-26 because macos-15 DEFAULTS to Xcode 16.4, under which this
-    # codebase does not compile at all: ~20 errors, all but one about
-    # actor isolation, spread across ShimProcess / CanopyApp /
-    # WebViewContainer / ContentViewer / InputWidthProbe (that file list
-    # is exact). They are not defects — the sites are callback and
-    # nonisolated contexts that the newer toolchain accepts and the older
-    # one rejects. Read the failing run for the actual list rather than
-    # trusting a summary here; earlier attempts to characterise the set
-    # in one sentence were wrong twice.
-    #
-    # Not the only fix available: the macos-15 image also carries Xcode 26
-    # builds, so DEVELOPER_DIR / xcode-select would work too. This is the
-    # simplest way to get a toolchain that compiles, not the required one.
-    # Only two pairs have been built: Xcode 16.4 / Swift 6.1.2 fails (on
-    # the runner), Xcode 26.6 / Swift 6.3.3 passes (runner and dev
-    # machine). Nothing between has been tried.
+  # By hand only: GitHub's macOS runners often never arrive, and the job is then cancelled
+  # after 15 minutes. PRs get the same checks from a dev Mac (scripts/ci_mac.sh --post).
+  mac-checks:
+    name: Mac checks (GitHub runner)
+    if: github.event_name == 'workflow_dispatch'
+    # macos-15 defaults to Xcode 16.4, which does not compile this codebase.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -282,58 +270,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Printed so a future image bump that moves the default Xcode is
-      # diagnosable from the log rather than from 20 confusing errors.
+      # Printed so an image that moves the default Xcode is diagnosable from the log.
       - name: Show toolchain
         run: |
           xcodebuild -version
           swift --version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install tools
+        run: brew install xcodegen ripgrep
 
       - uses: actions/setup-node@v7
         with:
           node-version: "20"
 
-      # find_sessions.py runs on the system Python of each Mac, so its tests run on one. The
-      # floor is here because node exits 0 over a file with no tests, as in the shim job.
-      - name: Run the session search tests
-        env:
-          EXPECTED_SEARCH_TESTS: 84
-        run: |
-          set -o pipefail
-          brew install ripgrep
-          # shellcheck disable=SC2086  # splitting the list into words is the point
-          node --test --test-reporter=tap $MACOS_TEST_FILES | tee "$RUNNER_TEMP/search.tap"
-          passed=$(awk '/^# pass [0-9]+$/ { v = $3 } END { if (v != "") print v }' "$RUNNER_TEMP/search.tap")
-          if [ -z "$passed" ] || [ "$passed" -lt "$EXPECTED_SEARCH_TESTS" ]; then
-            echo "::error::only ${passed:-0} session search tests passed, expected at least $EXPECTED_SEARCH_TESTS."
-            exit 1
-          fi
-
-      # Sparkle is the only SPM dependency, and project.yml now pins it to
-      # an exact version (issue #114), so this cache no longer decides
-      # which Sparkle *version* resolves. It does still supply the bits:
-      # Sparkle is a binaryTarget, and the cached directory holds the
-      # already-extracted xcframework. SwiftPM's checksum covers the
-      # downloaded zip, which is gone after extraction, so a cache hit is
-      # not a verification boundary at all — the bytes are simply trusted.
-      # GitHub's cache scoping bounds who can write one (a PR branch reads
-      # main's cache, never writes into it —
-      # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching),
-      # and nothing else does; cache contents are not signed. Accepted,
-      # because `-clonedSourcePackagesDirPath .spm-cache` appears only in
-      # this job — no release script uses it, so this cache cannot reach a
-      # shipped build.
-      #
-      # What it saves is the clone and the artifact download, not a pin:
-      # the checkout carries no Package.resolved (that lives in the
-      # gitignored Canopy.xcodeproj), so SwiftPM re-resolves against the
-      # pbxproj requirement every run. Any project.yml edit misses the
-      # exact key and falls through to restore-keys — and the key cannot
-      # single out a Sparkle bump, since release.sh rewrites
-      # MARKETING_VERSION in the same file on every release.
+      # Saves the clone and the artifact download. It pins nothing: project.yml pins Sparkle.
       - name: Cache SwiftPM checkouts
         uses: actions/cache@v6
         with:
@@ -341,157 +291,5 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
           restore-keys: spm-${{ runner.os }}-
 
-      # The assertion floor cannot see a new section that nothing calls.
-      - name: Assert every probe section is called once
-        run: |
-          f=Sources/Canopy/_SidebarLogicProbe.swift
-          defined=$(sed -nE 's/^    private static func (section[0-9]+)\(\).*/\1/p' "$f" | sort)
-          called=$(sed -nE 's/^        (section[0-9]+)\(\)$/\1/p' "$f" | sort)
-          if [ -z "$defined" ] || [ "$defined" != "$called" ]; then
-            echo "::error::probe sections defined and called in runAllTests() differ:"
-            diff <(echo "$defined") <(echo "$called") || true
-            exit 1
-          fi
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      # `-configuration Debug` is load-bearing, not just faster:
-      # SidebarLogicProbe is `#if DEBUG`, so a Release build compiles the
-      # probe out entirely and the app launches for real instead of
-      # exiting. (Changing only this flag fails fast, because the next
-      # step hardcodes Products/Debug; change both and you get five red
-      # minutes at the step timeout with no hint of why.)
-      #
-      # Ad-hoc signing ("Sign to Run Locally") because CI has no keychain
-      # holding the Developer ID identity project.yml pins for both Debug
-      # and Release. CLAUDE.md sanctions ad-hoc for one-shot CI; the probe
-      # exits inside applicationDidFinishLaunching before reaching any
-      # TCC-gated path, so no folder grants are needed.
-      #
-      # That override means this job exercises a THIRD signing
-      # configuration: project.yml pins Developer ID, scripts/
-      # build_debug_stable.sh overrides to Apple Development, and this
-      # overrides to ad-hoc. A green run here says nothing about whether
-      # build_debug_stable.sh or release.sh still sign correctly.
-      #
-      # The bundle id is NOT part of that difference any more. It used to
-      # be — this step left project.yml's default, so an ad-hoc build wore
-      # sh.saqoo.Canopy. Harmless on an ephemeral runner, unwanted on a
-      # developer's Mac, where reproducing this job registers a throwaway
-      # build with LaunchServices under the shipped app's identity — the
-      # measured harm project.yml's Debug comment records. (That comment
-      # also records a stale TCC row and traces it to a pre-#74 Release.
-      # This job is not a candidate either way: an ad-hoc signature is a
-      # cdhash requirement, not the Developer ID leaf that row demands.
-      # Don't read it as evidence about ad-hoc builds.) project.yml now pins
-      # sh.saqoo.Canopy.debug for every Debug build made from a freshly
-      # generated project, so no call site has to remember.
-      - name: Build (Debug, ad-hoc signed)
-        run: |
-          xcodebuild \
-            -project Canopy.xcodeproj \
-            -scheme Canopy \
-            -configuration Debug \
-            -destination 'platform=macOS' \
-            -derivedDataPath build/ci-derived \
-            -clonedSourcePackagesDirPath .spm-cache \
-            -quiet \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="-" \
-            DEVELOPMENT_TEAM="" \
-            build
-
-      # The probe runs at applicationDidFinishLaunching and exits 0 when
-      # every assertion passed, 1 when any failed — no window is ever
-      # shown. Run the executable directly, not `open`, so the exit code
-      # reaches the shell.
-      #
-      # The exit code alone is not a gate, for two separate reasons.
-      # (1) runAllTests calls its sections by hand, with no test registry —
-      # a flat sequence of assertions rather than cases something iterates
-      # over, so nothing notices when a stretch of it stops running. Thus a
-      # future early `return`, a `#if` that excludes a block, or a merge
-      # that drops a section all yield `failures == 0` → exit 0 → green
-      # with a fraction of the assertions run. The floor below is what
-      # makes "the context-meter block silently disappeared" red.
-      # (2) a non-zero exit is ambiguous between "assertions failed" and
-      # "the app never launched" (WindowServer unavailable, a crash before
-      # the probe — which arrives as 128+signal, not 1, hence the checks
-      # below test `-ne 0` rather than `-eq 1`). Checking for the summary
-      # line first separates them, so the two do not read identically in
-      # the log. Note this does NOT cover a
-      # Release build: there the probe is compiled out, the app launches
-      # for real and never exits, and the step dies at timeout-minutes
-      # without reaching any of these checks — see the build step above.
-      #
-      # `2>&1` is load-bearing, not noise: the summary reaches this pipe
-      # only via stderr (`FileHandle.standardError.write` in the probe).
-      # There is a second copy — `logger.info` — but it goes to the unified
-      # log, which is not piped. Dropping the redirect while tidying makes
-      # every run fail with "no summary line", pointing at a launch failure
-      # that did not happen.
-      #
-      # Floor semantics are the same as EXPECTED_TESTS on the shim job:
-      # equal to the current count, adding assertions is always green,
-      # removing one always costs an edit here.
-      #
-      # The cost of that asymmetry is real and was observed on #117 itself:
-      # #115 merged nine of issue #108's assertions into main while that
-      # branch was open, so the floor sat nine below actual and nine could
-      # have gone missing unnoticed. Actions builds the merge ref, so the
-      # gap opened with no edit, in nobody's PR, and surfaced only by
-      # coincidence — a local-vs-CI count mismatch noticed for an unrelated
-      # reason.
-      #
-      # #117 responded by asking humans here to raise the number in the same
-      # commit. That request cannot reach the case that produced the gap:
-      # #115 merged before this floor existed, and more generally a merge-ref
-      # gap belongs to no PR, so there is no author it could be addressed to.
-      # (It is not that the request was tried and failed — nothing between
-      # #117 and this change added an assertion. The claim is about who the
-      # request can reach, not about an observed violation of it.) So the
-      # drift is now reported by the job instead (issue #120) — still a
-      # `::warning::`, because "adding assertions is always green" is the
-      # design and must not become a blocking edit. Raising it in the same
-      # commit is still the right habit; it is just no longer the only
-      # thing standing between slack and silence.
-      #
-      # Same reason for `awk` over
-      # `sed -n p`, and LAST match rather than first — see that step's
-      # comment, both points apply here for the same reasons. If anything
-      # this stream needs it more: it is the app's raw merged stdout+stderr
-      # with no reporter between, so any line at all could precede the
-      # summary, while the summary is the last thing the probe writes
-      # before `exit()`. One caveat on that: stdout is fully buffered when
-      # piped, so a stdout write made BEFORE the stderr summary would be
-      # flushed at `exit()` and land after it. Nothing in Sources/ writes
-      # to stdout today — the probe reports via stderr and os_log — but
-      # that, not write order, is what makes last-match safe here.
-      - name: Run logic probe
-        timeout-minutes: 5
-        env:
-          EXPECTED_ASSERTIONS: 3072
-        run: |
-          set -o pipefail
-          status=0
-          CANOPY_RUN_LOGIC_PROBE=1 \
-            ./build/ci-derived/Build/Products/Debug/Canopy.app/Contents/MacOS/Canopy \
-            2>&1 | tee "$RUNNER_TEMP/probe.log" || status=$?
-          passed=$(awk '/^--- [0-9]+ passed/ { v = $2 } END { if (v != "") print v }' "$RUNNER_TEMP/probe.log")
-          if [ -z "$passed" ]; then
-            echo "::error::no '--- N passed' line in the probe output (exit $status). Not a recorded assertion failure: either the probe never reached the end of runAllTests (look above for a launch failure, a tripped precondition, or a crash), or its summary format no longer matches this awk."
-            exit 1
-          fi
-          if [ "$status" -ne 0 ]; then
-            echo "::error::probe exited $status after printing its summary — most likely failing assertions, so grep the log above for lines starting with '  FAIL '. If there are none, the probe was killed after writing the summary, or tee failed."
-            exit "$status"
-          fi
-          if [ "$passed" -lt "$EXPECTED_ASSERTIONS" ]; then
-            echo "::error::probe ran only $passed assertions, expected at least $EXPECTED_ASSERTIONS. If assertions were removed on purpose, lower EXPECTED_ASSERTIONS in .github/workflows/ci.yml in the same commit."
-            exit 1
-          fi
-          if [ "$passed" -gt "$EXPECTED_ASSERTIONS" ]; then
-            echo "::warning::EXPECTED_ASSERTIONS is $((passed - EXPECTED_ASSERTIONS)) below the actual count ($passed vs floor $EXPECTED_ASSERTIONS). Those assertions are ungated — they can be deleted later and this job stays green. Raise EXPECTED_ASSERTIONS to $passed in .github/workflows/ci.yml. If this fires on a PR that added none, the gap came in via main (Actions builds the merge ref) — that is issue #120's exact accident."
-          fi
-          echo "$passed assertions passed (floor $EXPECTED_ASSERTIONS)"
+      - name: Run the Mac checks
+        run: scripts/ci_mac.sh --here
