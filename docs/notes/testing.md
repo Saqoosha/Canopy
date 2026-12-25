@@ -3,12 +3,12 @@
 Condensed from CLAUDE.md. Full original text: `git show 3b6a198:CLAUDE.md`.
 
 - **The probe writes real UserDefaults, `settings.json`, `no-folder/CLAUDE.md` and `~/.claude` fixtures; a trap mid-run can leave them dirty.** It runs fine from a Bash tool; silence means the env var did not reach the process.
-- **`scripts/ci_mac.sh` must build Debug** (the probe is `#if DEBUG`; Release launches the app) and ad-hoc signed (no Developer ID on a GitHub runner).
+- **`scripts/ci_mac.sh` must build Debug** (the probe is `#if DEBUG`; Release launches the app), signed with the development certificate on a dev Mac: an ad-hoc build raises a Keychain dialog on every run, and the probe waits on it.
 - **`connectIfConfigured()` returns silently when `rosterEnabled` is off**, a shared `settings.json` flag read once at launch; no `Roster` log lines means disabled or never fired.
 - **Extract CI counts with `awk`, last match.** `sed -n p` multi-line output makes `[ "$n" -lt … ]` exit 2, which `if` reads as false (floor silently passes); first match is forgeable because node's TAP reporter prefixes captured test output with `# `.
 - **Node facts:** zero-test file exits 0 as `# pass 1`; `it.skip()` leaves `# pass`; GitHub `run:` is `bash -e` without `pipefail`.
 - **Floors equal the current count on purpose.** Raise a floor only after rebasing onto `main`. If a merge conflicts on a floor, build the merged tree and write the measured count (neither side's number is right).
-- **Local count below CI means a stale base** (Actions and `ci_mac.sh` build the merge with main); diff probe `PASS` names after fetching main.
+- **Local count below CI means a stale base** (a PR is checked merged with main); diff probe `PASS` names after fetching main.
 - **The `test/` file-list check follows node's directory rule (`**/test/**/*.?(c|m)js`)**, only under `test/`, and cannot verify the two non-running lists.
 - **Revert one fix at a time when mutation-testing; never use `git checkout -- <path>`** (detached HEAD writes main's copy over the branch; `cp` the file aside). A mutation proves nothing if it does not change behaviour for the fixture. Removing a size cap can hang instead of failing (an unbounded regex over 3 MB): `spawnSync`'s `timeout` sends SIGTERM, which a shim stuck in synchronous code never handles, so bound the run and be ready to `kill -9` the child.
 - **Assertions against a live setting pass vacuously on the dev machine** (bypass-permissions opt-in is ON here). Force the state and restore it in `defer`, or, for a `CanopySettings` value, pick the fixture to differ from the live one instead: assigning a setting rewrites the `settings.json` the installed app shares.

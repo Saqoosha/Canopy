@@ -522,13 +522,14 @@ else
   log "Created PR for v${CURRENT}: $PR_URL"
 fi
 
-# Posts its own result on the PR, so a failure here does not stop the run.
-"$WORKTREE_DIR/scripts/ci_mac.sh" --post >>"$LOG_FILE" 2>&1 || log "Mac checks failed or did not run for $PR_URL"
-
 DIFF_SUMMARY=$(printf '%s\n' "$DIFF_STAT" | head -6)
 notify_slack "good" "Canopy · Claude Code v${LAST} → v${CURRENT} — PR Created" \
   "<${PR_URL}|View PR>\n\n\`\`\`\n${DIFF_SUMMARY}\n\`\`\`\n\n<${CHANGELOG_URL}/tag/v${CURRENT}|Changelog>"
 
 # --- 8. Update version tracking ---
 echo "$CURRENT" > "$VERSION_FILE"
+
+# Posts its own result on the PR, so a failure here does not stop the run.
+"$WORKTREE_DIR/scripts/ci_mac.sh" --post >>"$LOG_FILE" 2>&1 || log "Mac checks failed or did not run for $PR_URL"
+
 log "Done: $LAST → $CURRENT"

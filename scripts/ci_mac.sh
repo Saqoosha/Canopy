@@ -49,8 +49,18 @@ probe_sections() {
 }
 
 # Debug, because the probe is compiled out of Release and the app would then launch for real.
-# Ad-hoc signed: the probe exits before anything that needs a TCC grant.
+# Signed like build_debug_stable.sh where its certificate exists: an ad-hoc build is a new app to
+# the Keychain every time, and the probe then waits on a password dialog. A GitHub runner has neither.
 build_app() {
+  local cert team
+  cert=$(sed -n 's/^CERT_CN="\(.*\)"/\1/p' scripts/build_debug_stable.sh)
+  team=$(sed -n 's/^TEAM_ID="\(.*\)"/\1/p' scripts/build_debug_stable.sh)
+  [[ -n "$cert" && -n "$team" ]] || fail "no CERT_CN or TEAM_ID in build_debug_stable.sh"
+  if ! grep -qF "\"$cert\"" <<<"$(security find-identity -v -p codesigning)"; then
+    [[ -n "${GITHUB_ACTIONS:-}" ]] || fail "the certificate $cert is not in this Mac's keychain"
+    cert="-"
+    team=""
+  fi
   xcodegen generate >"$logs/build.log" 2>&1 &&
     xcodebuild \
       -project Canopy.xcodeproj \
@@ -61,8 +71,9 @@ build_app() {
       -clonedSourcePackagesDirPath "$packages" \
       -quiet \
       CODE_SIGN_STYLE=Manual \
-      CODE_SIGN_IDENTITY="-" \
-      DEVELOPMENT_TEAM="" \
+      CODE_SIGN_IDENTITY="$cert" \
+      DEVELOPMENT_TEAM="$team" \
+      PROVISIONING_PROFILE_SPECIFIER="" \
       build >>"$logs/build.log" 2>&1 ||
     { grep 'error:' "$logs/build.log" >&2 || tail -40 "$logs/build.log" >&2; fail "the build failed"; }
 }
@@ -217,6 +228,10 @@ done
 wait "$child" || fail "${sha:0:7} failed"
 
 summary=$(paste -sd, "$work/summary")
-post_status success "Passed: ${summary//,/, }"
 pending=0
+for try in 1 2 3; do
+  post_status success "Passed: ${summary//,/, }" && break
+  [[ $try -lt 3 ]] || fail "the checks passed, but the status could not be posted"
+  sleep 5
+done
 echo "passed: ${summary//,/, }"
