@@ -528,4 +528,8 @@ notify_slack "good" "Canopy · Claude Code v${LAST} → v${CURRENT} — PR Creat
 
 # --- 8. Update version tracking ---
 echo "$CURRENT" > "$VERSION_FILE"
+
+# Posts its own result on the PR, so a failure here does not stop the run.
+"$WORKTREE_DIR/scripts/ci_mac.sh" --post >>"$LOG_FILE" 2>&1 || log "Mac checks failed or did not run for $PR_URL"
+
 log "Done: $LAST → $CURRENT"

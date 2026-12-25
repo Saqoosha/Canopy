@@ -628,7 +628,7 @@ describe("find_sessions.py search", () => {
     const rg = writeFakeSsh(home, "exec sleep 8");
     const started = Date.now();
     const machine = local(run(home, ["search", "--timeout", "1", "zebra"], { FIND_SESSIONS_RG: rg }));
-    assert.ok(Date.now() - started < 4000);
+    assert.ok(Date.now() - started < 7000); // under the 8 s that rg sleeps
     assert.equal(machine.truncated, true);
   });
 

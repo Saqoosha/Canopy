@@ -111,7 +111,7 @@ enum SidebarLogicProbe {
         section28()
         section29()
 
-        // CI parses this line; keep the format in step with the awk in ci.yml.
+        // scripts/ci_mac.sh parses this line; keep the format in step with its awk.
         lines.append("--- \(pass) passed, \(fail) failed ---")
         return (lines.joined(separator: "\n"), fail)
     }
@@ -13059,9 +13059,7 @@ enum SidebarLogicProbe {
             capStore4._probeSeedOpenSessions([bounced])
             // Bounded, not `while panes.count < cap`: that loop's termination
             // depends on `openLauncherInNewPane` always succeeding below the
-            // cap, and if a guard is ever added there the probe hangs to CI's
-            // `timeout-minutes`, which reports as "the app never launched" —
-            // the one bucket ci.yml's summary-line check exists to keep apart.
+            // cap, and if a guard is ever added there the probe hangs until it is killed.
             for _ in 0..<SessionStore.paneAbsoluteCap {
                 _ = capStore4.openLauncherInNewPane()
             }
