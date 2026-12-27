@@ -111,6 +111,10 @@ final class SessionStore {
         unreadSessionIds = ids
     }
 
+    /// The unread sessions whose finished jobs have not been seen (`MacroPadUnreadTracker.unseenJobs`):
+    /// their rows show the done bars. Written only by `MacroPadController`.
+    var unseenJobSessionIds: Set<OpenSession.ID> = []
+
     /// Sessions whose unread mark the last change removed, and when. Cmd+J
     /// reads it: the keystroke itself clears the current session's mark first.
     @ObservationIgnored private(set) var lastUnreadClear: (ids: Set<OpenSession.ID>, at: Date)?

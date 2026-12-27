@@ -14,7 +14,7 @@ extension JobSnapshot: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case label, done, total, etaAt, state, stalledSince, note, lastReadingAt, id, uncounted, startedAt
+        case label, done, total, etaAt, state, stalledSince, note, lastReadingAt, id, uncounted, startedAt, agent
     }
 
     init(from decoder: Decoder) throws {
@@ -30,6 +30,7 @@ extension JobSnapshot: Codable {
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         uncounted = try c.decodeIfPresent(Bool.self, forKey: .uncounted) ?? false
         startedAt = Self.time(try c.decodeIfPresent(Int.self, forKey: .startedAt).map(Double.init))
+        agent = try c.decodeIfPresent(Bool.self, forKey: .agent) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -45,6 +46,7 @@ extension JobSnapshot: Codable {
         if !id.isEmpty { try c.encode(id, forKey: .id) }
         if uncounted { try c.encode(true, forKey: .uncounted) }
         try c.encodeIfPresent(startedAt.map { Int($0.timeIntervalSince1970) }, forKey: .startedAt)
+        if agent { try c.encode(true, forKey: .agent) }
     }
 
     var wire: [String: Any] {
@@ -56,6 +58,7 @@ extension JobSnapshot: Codable {
         if !id.isEmpty { dict["id"] = id }
         if uncounted { dict["uncounted"] = true }
         if let startedAt { dict["startedAt"] = Int(startedAt.timeIntervalSince1970) }
+        if agent { dict["agent"] = true }
         return dict
     }
 
@@ -67,7 +70,8 @@ extension JobSnapshot: Codable {
         self.init(label: label, done: done, total: total, etaAt: time("etaAt"), state: state,
                   stalledSince: time("stalledSince"), note: wire["note"] as? String,
                   lastReadingAt: time("lastReadingAt"), id: wire["id"] as? String ?? "",
-                  uncounted: wire["uncounted"] as? Bool ?? false, startedAt: time("startedAt"))
+                  uncounted: wire["uncounted"] as? Bool ?? false, startedAt: time("startedAt"),
+                  agent: wire["agent"] as? Bool ?? false)
     }
 
     /// A session's jobs from a wire row: `jobs`, at most a session's limit of them, or from a

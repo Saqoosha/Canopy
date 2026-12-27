@@ -301,7 +301,8 @@ final class JobWatcher {
     var isStarted: Bool { store != nil }
 
     /// Makes the session's subagent jobs match the background agents now running: registers the
-    /// new ones as uncounted jobs and marks the ones that ended done, without a push.
+    /// new ones as uncounted jobs and marks the ones that ended done, without a push. A done one
+    /// stays only while another job of the session is going (`spentAgentKeys`).
     func syncAgents(resumeId: String, running: [(toolUseId: String, label: String)]) {
         let plan = Self.agentSync(tracks, resumeId: resumeId, running: running)
         // Finish first: a finished job is pruned by the next registration, which frees its slot.
@@ -367,8 +368,18 @@ final class JobWatcher {
                 < ($1.firstRegisteredAt ?? $1.registeredAt ?? .distantPast, $1.spec.id) }
     }
 
-    /// Writes the session's jobs to its row, when it is open and they changed.
+    /// The agent jobs to drop: all of the session's once none of its jobs is still going. The
+    /// CLI reports an agent's end in a turn of its own, so a done bar would add nothing.
+    nonisolated static func spentAgentKeys(_ tracks: [String: JobTrack], resumeId: String) -> [String] {
+        let mine = tracks.filter { $0.value.spec.resumeId == resumeId }
+        guard mine.values.allSatisfy({ $0.lastState == .done }) else { return [] }
+        return mine.filter { $0.value.spec.isAgent }.map(\.key)
+    }
+
+    /// Drops the session's spent agent jobs, then writes its jobs to its row, when it is open
+    /// and they changed.
     private func publish(_ resumeId: String) {
+        for key in Self.spentAgentKeys(tracks, resumeId: resumeId) { drop(key) }
         guard let session = session(resumeId) else { return }
         let jobs = snapshots(resumeId: resumeId)
         if session.jobs != jobs { session.jobs = jobs }
@@ -684,6 +695,7 @@ final class JobWatcher {
     }
 
     private func save() {
+        guard isStarted else { return }  // the logic probe must not overwrite the daemon's file
         do {
             let data = try JSONEncoder().encode(Self.persistable(Array(tracks.values)))
             try data.write(to: persistURL, options: .atomic)

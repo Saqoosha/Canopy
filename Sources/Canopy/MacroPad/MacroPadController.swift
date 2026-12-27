@@ -100,11 +100,21 @@ struct MacroPadUnreadTracker {
     /// used to fail nothing at all — a leaked generation was invisible through
     /// the public set — and now fails the pruning fixture, because the leaked
     /// entry IS a leaked mark. Measured both ways.
-    private var marks: [UUID: UInt64] = [:]
+    private var marks: [UUID: Mark] = [:]
+
+    private struct Mark {
+        let seq: UInt64
+        /// Set, or still unacknowledged, when the session's last job finished. A mark from a
+        /// later turn alone has it false, so that turn does not bring the done bars back.
+        let jobsDone: Bool
+    }
 
     /// The unread set, derived. Callers that need it more than once in a pass
     /// should bind it — `refresh()` does — since each read builds a `Set`.
     var unread: Set<UUID> { Set(marks.keys) }
+
+    /// The unread sessions whose finished jobs have not been acknowledged.
+    var unseenJobs: Set<UUID> { Set(marks.filter(\.value.jobsDone).keys) }
 
     private var wasThinking: [UUID: Bool] = [:]
     private var wasJobDone: [UUID: Bool] = [:]
@@ -264,7 +274,8 @@ struct MacroPadUnreadTracker {
                 // scheduled" — so closing one opens the other. Reported by
                 // two reviewers independently; recorded here so the third
                 // does not have to re-derive it.
-                marks[session.id] = interactionSeq
+                marks[session.id] = Mark(seq: interactionSeq,
+                                         jobsDone: jobFinished || marks[session.id]?.jobsDone == true)
                 outcome.marked.insert(session.id)
             }
         }
@@ -292,7 +303,7 @@ struct MacroPadUnreadTracker {
         // session has closed was already pruned above, so the guard fails
         // there instead.
         guard let lastInteractedSessionId,
-              let markedAtSeq = marks[lastInteractedSessionId],
+              let markedAtSeq = marks[lastInteractedSessionId]?.seq,
               interactionSeq > markedAtSeq,
               secondsSincePresence <= Self.presenceThreshold,
               isAppActive
@@ -308,7 +319,7 @@ struct MacroPadUnreadTracker {
     /// The generation recorded when `id` was marked, or nil if it holds no
     /// mark. Exists only so `logUnreadDecision` can print the stored side of
     /// the ordering comparison; nothing decides anything from it.
-    func markedGeneration(of id: UUID) -> UInt64? { marks[id] }
+    func markedGeneration(of id: UUID) -> UInt64? { marks[id]?.seq }
 
     /// Clears every map this type owns. There are two now, not three: an
     /// earlier shape kept the unread set beside its generations and this
@@ -319,6 +330,15 @@ struct MacroPadUnreadTracker {
         wasThinking.removeAll()
         wasJobDone.removeAll()
         wasDoneIds.removeAll()
+    }
+}
+
+extension MacroPadUnreadTracker.Snapshot {
+    /// Leaves subagent jobs out: the turn that reports an agent marks the row, and a running one must not hide that a job finished.
+    init(id: UUID, isThinking: Bool, jobs: [JobSnapshot]) {
+        let own = jobs.filter { !$0.agent }
+        self.init(id: id, isThinking: isThinking, jobDone: JobDisplay.allDone(own),
+                  doneIds: Set(own.filter { $0.state == .done }.map(\.id)))
     }
 }
 
@@ -996,8 +1016,7 @@ final class MacroPadController {
 
         let outcome = tracker.update(
             openSessions.map {
-                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: JobDisplay.allDone($0.jobs),
-                                              doneIds: Set($0.jobs.filter { $0.state == .done }.map(\.id)))
+                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobs: $0.jobs)
             },
             lastInteractedSessionId: lastInteractedSessionId,
             interactionSeq: interactionSeq,
@@ -1025,6 +1044,10 @@ final class MacroPadController {
         // tracking; reading it here is what puts it in the tracked set at all.)
         if store.unreadSessionIds != unread {
             store.setUnreadSessionIds(unread)
+        }
+        let unseenJobs = tracker.unseenJobs
+        if store.unseenJobSessionIds != unseenJobs {
+            store.unseenJobSessionIds = unseenJobs
         }
 
         let sessionsById = Dictionary(openSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

@@ -461,6 +461,7 @@ struct Sidebar: View {
             isActive: isActive(row),
             isTeleporting: isTeleporting(row),
             isUnread: isUnread(row),
+            hasUnseenJobs: openSession(row).map { store.unseenJobSessionIds.contains($0.id) } ?? false,
             activitySince: activitySince(row),
             peerName: openSession(row).flatMap { store.peerName(for: $0) },
             mirrorMachine: openSession(row).flatMap { store.mirrorMachineName(for: $0) },
@@ -974,6 +975,7 @@ private struct SidebarRowView: View {
     let isActive: Bool
     let isTeleporting: Bool
     let isUnread: Bool
+    let hasUnseenJobs: Bool
     let activitySince: Date?
     /// Local or, for a mirror, the home Mac's (`SessionStore.peerName(for:)`).
     let peerName: String?
@@ -1005,7 +1007,7 @@ private struct SidebarRowView: View {
 
     /// The session's jobs while the row shows them (`JobDisplay.showsJobs`).
     private var shownJobs: [JobSnapshot]? {
-        guard case .open(let s) = row, JobDisplay.showsJobs(s.jobs, isUnread: isUnread) else { return nil }
+        guard case .open(let s) = row, JobDisplay.showsJobs(s.jobs, hasUnseenJobs: hasUnseenJobs) else { return nil }
         return s.jobs
     }
 
