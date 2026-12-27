@@ -42,7 +42,8 @@ enum RosterRouting {
                 return .refused("That session is not running — open it on the Mac first")
             }
             switch shim.submitPhoneReply(text: envelope.text, replyId: envelope.replyId) {
-            case .injected:
+            // `.joining` needs `duringTurn`, which the phone never asks for.
+            case .injected, .joining:
                 return .delivered
             case .queued(let why):
                 // Deliberately unlogged — see the note above the closure.

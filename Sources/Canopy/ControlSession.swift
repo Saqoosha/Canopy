@@ -173,7 +173,7 @@ final class ControlSession {
                 return
             }
             guard let asker = message.slackAsker else {
-                reply(request, Self.submitControlMessage(message.text, to: shim))
+                reply(request, Self.submitControlMessage(message.text, to: shim, duringTurn: message.duringTurn))
                 return
             }
             switch ControlProtocol.slackDelivery(asker: asker, text: message.text, isRemote: shim.remoteHost != nil,
@@ -186,12 +186,12 @@ final class ControlSession {
 
     /// `send_message`'s delivery, also used by a resume that names a session already running
     /// and by `SlackBridge`.
-    static func submitControlMessage(_ text: String, to shim: ShimProcess) -> [String: Any] {
+    static func submitControlMessage(_ text: String, to shim: ShimProcess, duringTurn: Bool = false) -> [String: Any] {
         let replyId = UUID().uuidString.lowercased()
         // No-op when a client already holds a channel; opens one when the session has none.
         shim.launchHeadlessChannel()
         shim.noteControlReply(replyId)
-        let disposition = shim.submitPhoneReply(text: text, replyId: replyId)
+        let disposition = shim.submitPhoneReply(text: text, replyId: replyId, duringTurn: duringTurn)
         if case .refused = disposition {
             shim.forgetControlReply(replyId)
         }

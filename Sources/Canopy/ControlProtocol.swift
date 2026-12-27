@@ -422,6 +422,8 @@ enum ControlProtocol {
         var text: String
         /// Who wrote it, when the text is a reply in a bound Slack thread.
         var slackAsker: String? = nil
+        /// Hand it to a running turn instead of holding it until the turn ends.
+        var duringTurn = false
     }
 
     /// Slack text can never write this (`slackInert`), which keeps `slackPrefix` Canopy's alone.
@@ -520,7 +522,14 @@ enum ControlProtocol {
         if let attachments = params["attachments"] as? [Any], !attachments.isEmpty {
             return .failure(ControlError("attachments are not supported"))
         }
-        guard params["slackAsker"] != nil else { return .success(SendMessage(text: text)) }
+        var duringTurn = false
+        if let value = params["duringTurn"], !(value is NSNull) {
+            guard let flag = value as? Bool else { return .failure(ControlError("duringTurn must be a boolean")) }
+            duringTurn = flag
+        }
+        guard params["slackAsker"] != nil else { return .success(SendMessage(text: text, duringTurn: duringTurn)) }
+        // The bridge mod gates a whole turn by who started it; a coworker's words must not enter the owner's.
+        if duringTurn { return .failure(ControlError("duringTurn cannot be used with slackAsker")) }
         let asker = (params["slackAsker"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if asker.isEmpty { return .failure(ControlError("slackAsker was empty")) }
         return .success(SendMessage(text: text, slackAsker: asker))
@@ -558,6 +567,8 @@ enum ControlProtocol {
         switch disposition {
         case .injected:
             return ["ok": true, "disposition": "injected", "replyId": replyId]
+        case .joining:
+            return ["ok": true, "disposition": "joining", "replyId": replyId]
         case .queued(let reason):
             var wire: [String: Any] = ["ok": true, "disposition": "queued", "replyId": replyId]
             if !reason.isEmpty { wire["reason"] = reason }

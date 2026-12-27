@@ -261,6 +261,14 @@ Params: `key` and/or `sessionId`, required `text` (trimmed; blank is
 `"The message was empty"`). A non-empty `attachments` array is refused
 (`"attachments are not supported"`). Omit attachments.
 
+Optional `duringTurn` (boolean, default `false`): `true` hands the text to a
+turn that is running, as text typed in a pane goes, instead of queueing it.
+The CLI reads it at the turn's next tool result, and moves a running Bash
+command to the background to get there (2.1.340: 2 s into a 20 s command). A turn that is only writing
+its answer has none left, and then the text starts a turn of its own right
+after. With no turn running, or with older messages queued, it changes
+nothing. It cannot be combined with `slackAsker`.
+
 Optional `slackAsker`: the name of someone who wrote `text` as a reply in a
 bound Slack thread. The daemon prefixes the text with `ControlProtocol.slackPrefix` and the asker, turns
 every `@` into `＠` (an `@path` would attach the file without a tool call), and
@@ -277,7 +285,8 @@ Result:
 {"ok":true,"disposition":"injected","replyId":"<id>"}
 ```
 
-`disposition` is `injected`, `queued`, or `refused`. `ok` is false only for
+`disposition` is `injected`, `joining` (handed to the running turn, only with
+`duringTurn`), `queued`, or `refused`. `ok` is false only for
 `refused`. `queued` and `refused` may include `reason`. `replyId` identifies
 this control turn for the status verbs — always pass it on follow-up calls.
 
@@ -469,7 +478,9 @@ Result when an event matched:
 `prompt` on `turn_done` is what the person sent to start the turn, whether
 typed in a pane, on the phone or through the control API; it is absent on a
 turn no one started, and cut at 32,000 bytes with `promptTruncated: true`. `replyId` is present when the turn came from
-`send_message` or an `initialPrompt`. `text` on `turn_done` is the turn's reply: from the addressed
+`send_message` or an `initialPrompt`. `replyIds` is present when messages sent with
+`duringTurn` were taken by this turn: all of their ids, after the `replyId` that started it, if any.
+So a client waiting for an answer checks both. `text` on `turn_done` is the turn's reply: from the addressed
 block to the end when there is one, else the CLI's final `result` text, cut
 at 32,000 bytes with `textTruncated: true`. `permission` and `asking` carry
 `requestId`, `toolName`, and the rendered tool input as `text`, cut at about
@@ -499,7 +510,7 @@ The daemon does not retry a failed turn (the CLI retries some errors itself
 before failing it).
 
 `turn_interrupted` replaces the `turn_done` a turn will never get. It carries
-`reason`, and `replyId` / `prompt` as `turn_done` would, so a client can
+`reason`, and `replyId` / `replyIds` / `prompt` as `turn_done` would, so a client can
 decide to send the prompt again; the daemon never does. `prompt` is absent
 when the CLI had not echoed it yet.
 

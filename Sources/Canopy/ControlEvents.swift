@@ -32,6 +32,9 @@ nonisolated struct ControlEvent: Equatable, Sendable, Codable {
     var at: Date
     var state: String?
     var replyId: String?
+    /// On `turn_done` and `turn_interrupted`: every `send_message` the turn took, `replyId` included,
+    /// when one was handed over while it ran. Nil when none was.
+    var replyIds: [String]?
     var requestId: String?
     var toolName: String?
     var text: String?
@@ -127,6 +130,7 @@ nonisolated struct ControlEvent: Equatable, Sendable, Codable {
         ]
         if let state { out["state"] = state }
         if let replyId { out["replyId"] = replyId }
+        if let replyIds { out["replyIds"] = replyIds }
         if let requestId { out["requestId"] = requestId }
         if let toolName { out["toolName"] = toolName }
         if let text {
@@ -470,6 +474,7 @@ final class ControlEventLog {
     }
 
     func record(_ kind: ControlEvent.Kind, session: OpenSession?, state: String? = nil, replyId: String? = nil,
+                replyIds: [String]? = nil,
                 requestId: String? = nil, toolName: String? = nil, text: String? = nil, addressedTo: String? = nil,
                 prompt: String? = nil, failure: ControlEvent.TurnFailure? = nil, reason: String? = nil,
                 textMaxBytes: Int = ControlEvent.textMaxBytes) {
@@ -478,13 +483,13 @@ final class ControlEventLog {
             return
         }
         record(kind, key: session.id.uuidString, sessionId: session.resumeId, title: session.title,
-               state: state, replyId: replyId, requestId: requestId, toolName: toolName, text: text,
+               state: state, replyId: replyId, replyIds: replyIds, requestId: requestId, toolName: toolName, text: text,
                addressedTo: addressedTo, prompt: prompt, failure: failure, reason: reason, textMaxBytes: textMaxBytes)
     }
 
     func record(_ kind: ControlEvent.Kind, key: String, sessionId: String, title: String, state: String? = nil,
-                replyId: String? = nil, requestId: String? = nil, toolName: String? = nil, text: String? = nil,
-                addressedTo: String? = nil, prompt: String? = nil, failure: ControlEvent.TurnFailure? = nil,
+                replyId: String? = nil, replyIds: [String]? = nil, requestId: String? = nil, toolName: String? = nil,
+                text: String? = nil, addressedTo: String? = nil, prompt: String? = nil, failure: ControlEvent.TurnFailure? = nil,
                 reason: String? = nil, resumes: Bool? = nil, textMaxBytes: Int = ControlEvent.textMaxBytes) {
         latestSeq += 1
         var event = ControlEvent(seq: latestSeq, kind: kind, key: key, sessionId: sessionId, title: title, at: Date(),
@@ -495,6 +500,7 @@ final class ControlEventLog {
             event.errorKind = failure?.kind
             event.errorCode = failure?.code
         }
+        event.replyIds = replyIds
         event.reason = reason
         event.resumes = resumes
         if let prompt {

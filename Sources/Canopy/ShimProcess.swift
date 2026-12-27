@@ -1574,6 +1574,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         if channelId == nil { return "no channelId (session not launched yet)" }
         if isWorking { return "session busy" }
         if phoneReplyInFlight { return "reply already in flight" }
+        if joiningReplyIsDue { return "an earlier message is about to start its turn" }
         if keepAliveInFlight { return "keep-alive in flight" }
         if !pendingPermissionRequestIds.isEmpty { return "permission request outstanding" }
         if lastAssistantHadAskUserQuestion { return "session is awaiting a user answer" }
@@ -1727,7 +1728,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// Injecting a fresh prompt while older ones wait would deliver them out
     /// of the order they were typed, which for a conversation is not a
     /// reordering but a different conversation.
-    func submitPhoneReply(text: String, replyId: String? = nil) -> PhoneReplyDisposition {
+    ///
+    /// `duringTurn` hands the text to a turn that is running, as the Mac's composer does, instead of
+    /// queueing it. With no turn running it changes nothing.
+    func submitPhoneReply(text: String, replyId: String? = nil, duringTurn: Bool = false) -> PhoneReplyDisposition {
         // Ahead of everything else, including the emptiness check: a session
         // waiting on a human must say so whether or not the text was blank,
         // because that is the one refusal the user can act on.
@@ -1739,6 +1743,12 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             // first line anyone reading an SSH-drop log would hit.
             logger.notice("roster reply \(self.keepAliveLogLabel, privacy: .public): refused — \(blocking.reason, privacy: .public)")
             return .refused(blocking.reason, code: blocking.code)
+        }
+        if duringTurn, let replyId,
+           Self.replyMayJoinTurn(turnInFlight: isWorking || phoneReplyInFlight || joiningReplyIsDue, queueIsEmpty: queuedPhoneReplies.isEmpty,
+                                 keepAliveInFlight: keepAliveInFlight),
+           joinTurn(text: text, replyId: replyId) {
+            return .joining
         }
         if Self.phoneReplyMayInjectNow(queueIsEmpty: queuedPhoneReplies.isEmpty,
                                        gateReason: ineligibilityReasonForReply()),
@@ -1760,6 +1770,49 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             break
         }
         return disposition
+    }
+
+    /// Whether a `duringTurn` message goes straight to the CLI. Not past prompts that already wait, or
+    /// the order changes; not into a keep-alive, whose frames never reach the user.
+    nonisolated static func replyMayJoinTurn(turnInFlight: Bool, queueIsEmpty: Bool, keepAliveInFlight: Bool) -> Bool {
+        turnInFlight && queueIsEmpty && !keepAliveInFlight
+    }
+
+    /// Hands `text` to the running turn. Sets no latch: the turn is already in flight, and the CLI
+    /// queues what it cannot take yet. False when there is no channel or no text.
+    private func joinTurn(text: String, replyId: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let channelId, !trimmed.isEmpty else { return false }
+        let uuid = UUID().uuidString.lowercased()
+        controlReplyIds.remove(replyId)
+        joiningReplies.add(uuid: uuid, replyId: replyId)
+        sendUserMessage(trimmed, uuid: uuid, channelId: channelId)
+        logger.notice("control message \(self.keepAliveLogLabel, privacy: .public): handed to the running turn")
+        return true
+    }
+
+    /// The envelope of a message typed by a person. Unlike a keep-alive, it is meant to be visible in
+    /// the transcript and the replay.
+    private func sendUserMessage(_ text: String, uuid: String, channelId: String) {
+        sendToShim([
+            "type": "webview_message",
+            "message": [
+                "type": "io_message",
+                "channelId": channelId,
+                "done": false,
+                "message": [
+                    "type": "user",
+                    "session_id": "",
+                    "origin": ["kind": "human"] as [String: Any],
+                    "parent_tool_use_id": NSNull(),
+                    "uuid": uuid,
+                    "message": [
+                        "role": "user",
+                        "content": [["type": "text", "text": text]],
+                    ] as [String: Any],
+                ] as [String: Any],
+            ] as [String: Any],
+        ])
     }
 
     /// Injects `text` as a user turn if one can start right now. False changes nothing: the text is
@@ -1824,27 +1877,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             controlTurnReplyId = replyId
             controlReplyIds.remove(replyId)
         }
-        // The same envelope `requestKeepAlive` sends, with the phone's text.
-        // Unlike the keep-alive, this turn is meant to be visible in the transcript and the replay.
-        sendToShim([
-            "type": "webview_message",
-            "message": [
-                "type": "io_message",
-                "channelId": channelId,
-                "done": false,
-                "message": [
-                    "type": "user",
-                    "session_id": "",
-                    "origin": ["kind": "human"] as [String: Any],
-                    "parent_tool_use_id": NSNull(),
-                    "uuid": UUID().uuidString.lowercased(),
-                    "message": [
-                        "role": "user",
-                        "content": [["type": "text", "text": trimmed]],
-                    ] as [String: Any],
-                ] as [String: Any],
-            ] as [String: Any],
-        ])
+        sendUserMessage(trimmed, uuid: UUID().uuidString.lowercased(), channelId: channelId)
         logger.notice("roster reply \(self.keepAliveLogLabel, privacy: .public): injected")
 
         phoneReplyTimeout?.cancel()
@@ -1877,6 +1910,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// The control reply whose turn is in flight. `pendingPhoneReply` is
     /// cleared when the echo matches, long before the turn ends.
     private var controlTurnReplyId: String?
+    /// Messages handed to a running turn, by the uuid the CLI echoes.
+    private var joiningReplies = JoiningReplies()
+    private var turnEndedAt = Date.distantPast
+    private var joiningReplyIsDue: Bool { joiningReplies.isDue(turnEndedAt: turnEndedAt, now: Date()) }
 
     func noteControlReply(_ id: String) { controlReplyIds.insert(id) }
     func forgetControlReply(_ id: String) { controlReplyIds.remove(id) }
@@ -1945,6 +1982,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // The first-turn id lives on the session, so a shim rebuilt before sending it still reports it queued.
         var queued = controlReplyIds
         if let firstTurn = boundSession?.pendingInitialPromptReplyId { queued.insert(firstTurn) }
+        queued.formUnion(joiningReplies.replyIds)
         return Self.controlTurnSnapshot(state: state, replyId: replyId, inFlight: controlTurnReplyId,
                                         queued: queued, finishedId: controlFinishedReplyId,
                                         finished: controlFinishedTexts, latestText: latestReplyText)
@@ -1982,6 +2020,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// from `injected` — same 200, different thing to say about it.
     enum PhoneReplyDisposition: Equatable {
         case injected
+        /// Handed to the turn that is running (`duringTurn`). The CLI decides when it is read.
+        case joining
         /// Held. `reason` is the gate that was closed — or, when the gate is
         /// open and the queue merely is not empty, that there are older
         /// prompts ahead of this one.
@@ -7334,6 +7374,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         awaitedStart = nil
         discardQueuedPhoneReplies()
         controlTurnReplyId = nil
+        joiningReplies.removeAll()
         // The id of an event streamed by the shim that just died. The
         // reconnected session's first completion would otherwise carry it,
         // and the phone would drop that push against an event from before
@@ -8777,8 +8818,15 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     func recordTurnInterrupted(_ reason: ControlEvent.InterruptReason) {
         guard isWorking || controlTurnReplyId != nil, !turnInterruptRecorded else { return }
         turnInterruptRecorded = true
+        // The CLI is gone, and with it the ones it had not read yet.
         ControlEventLog.shared.record(.turnInterrupted, session: boundSession, replyId: controlTurnReplyId,
+                                      replyIds: Self.turnReplyIds(started: controlTurnReplyId, joined: joiningReplies.replyIds),
                                       prompt: turnPrompt, reason: reason.rawValue)
+    }
+
+    /// `replyIds` of a turn: nil unless a message was handed over while it ran.
+    nonisolated static func turnReplyIds(started: String?, joined: [String]) -> [String]? {
+        joined.isEmpty ? nil : [started].compactMap { $0 } + joined
     }
 
     /// The prompt in a live `user` echo, the same rule `history` applies to the transcript.
@@ -8834,7 +8882,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             // `/clear` (CC 2.1.353).
             todoTracker = TodoTracker()
         case "user":
-            if let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
+            let echo = joiningReplies.echo(uuid: ioMsg["uuid"] as? String, turnInFlight: isWorking || turnPrompt != nil || controlTurnReplyId != nil)
+            if case .startedTurn(let replyId) = echo { controlTurnReplyId = replyId }
+            // `prompt` stays the one that started the turn.
+            if echo != .joined, let prompt = Self.livePrompt(ioMsg) { turnPrompt = prompt }
             todoTracker.observe(ioMsg)
             if let awaited = awaitedStart, Self.echoes(awaited.text, ioMsg) { confirmAwaitedStart() }
             processUserToolResults(ioMsg)
@@ -8847,7 +8898,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             boundSession?.attentionLine = AttentionLine.forTurnEnd(finalText: finalText)
             attentionLineIsRequest = false
             let finishedControlReply = controlTurnReplyId
-            if let replyId = controlTurnReplyId {
+            let joinedReplies = joiningReplies.takeJoined()
+            turnEndedAt = Date()
+            for replyId in [controlTurnReplyId].compactMap({ $0 }) + joinedReplies {
                 controlFinishedReplyId = replyId
                 controlFinishedTexts[replyId] = finalText ?? ""
                 controlFinishedOrder.append(replyId)
@@ -8855,8 +8908,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                     let old = controlFinishedOrder.removeFirst()
                     controlFinishedTexts.removeValue(forKey: old)
                 }
-                controlTurnReplyId = nil
             }
+            controlTurnReplyId = nil
             if isWorking {
                 isWorking = false
                 postTaskCompletedNotification(finalText: finalText)
@@ -8887,7 +8940,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             let turn = ControlEvent.turnReply(blocks: turnTextBlocks.flatMap(\.texts), result: finalText ?? "")
             turnTextBlocks = []
             ControlEventLog.shared.record(.turnDone, session: boundSession, state: controlStateWire,
-                                          replyId: finishedControlReply, text: turn.text, addressedTo: turn.addressedTo,
+                                          replyId: finishedControlReply,
+                                          replyIds: Self.turnReplyIds(started: finishedControlReply, joined: joinedReplies), text: turn.text, addressedTo: turn.addressedTo,
                                           prompt: turnPrompt, failure: failure)
             todoTracker.endTurn(failed: failure != nil)
             turnPrompt = nil

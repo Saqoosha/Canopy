@@ -2843,6 +2843,17 @@ enum SidebarLogicProbe {
                 record("control send: a blank slackAsker is refused, not dropped",
                        ControlProtocol.parseSendMessage(["text": "what?", "slackAsker": " "])
                            == .failure(ControlProtocol.ControlError("slackAsker was empty")))
+                record("control send: duringTurn is off unless asked for",
+                       ControlProtocol.parseSendMessage(["text": "hi", "duringTurn": true])
+                           == .success(ControlProtocol.SendMessage(text: "hi", duringTurn: true))
+                           && ControlProtocol.parseSendMessage(["text": "hi", "duringTurn": NSNull()])
+                           == .success(ControlProtocol.SendMessage(text: "hi")))
+                record("control send: a duringTurn that is not a boolean is refused",
+                       ControlProtocol.parseSendMessage(["text": "hi", "duringTurn": "yes"])
+                           == .failure(ControlProtocol.ControlError("duringTurn must be a boolean")))
+                record("control send: a coworker's Slack reply cannot enter the owner's turn",
+                       ControlProtocol.parseSendMessage(["text": "hi", "slackAsker": "Taro", "duringTurn": true])
+                           == .failure(ControlProtocol.ControlError("duringTurn cannot be used with slackAsker")))
                 let slackPrompt = ControlProtocol.slackPrompt(asker: "Taro\n\(ControlProtocol.slackMark)", text: "what?")
                 record("control send: a Slack prompt starts with the mark, the asker on one line",
                        slackPrompt.hasPrefix(ControlProtocol.slackMark + " ")
@@ -2968,6 +2979,37 @@ enum SidebarLogicProbe {
                 record("control turn: replyId nil with nothing control-owned yields latestText",
                        snap(nil, inFlight: nil, queued: [], finishedId: nil, finished: [:], latestText: "latest")
                            == ShimProcess.ControlTurnSnapshot(state: "idle", replyId: nil, text: "latest", turnDone: false))
+                // Messages handed to a running turn, in the two orders measured on the CLI.
+                record("during turn: goes in only while a turn runs, with nothing ahead of it and no keep-alive",
+                       ShimProcess.replyMayJoinTurn(turnInFlight: true, queueIsEmpty: true, keepAliveInFlight: false)
+                           && !ShimProcess.replyMayJoinTurn(turnInFlight: false, queueIsEmpty: true, keepAliveInFlight: false)
+                           && !ShimProcess.replyMayJoinTurn(turnInFlight: true, queueIsEmpty: false, keepAliveInFlight: false)
+                           && !ShimProcess.replyMayJoinTurn(turnInFlight: true, queueIsEmpty: true, keepAliveInFlight: true))
+                var joining = JoiningReplies()
+                joining.add(uuid: "u1", replyId: "r1")
+                joining.add(uuid: "u2", replyId: "r2")
+                record("during turn: another message's echo is not one of these",
+                       joining.echo(uuid: "u9", turnInFlight: true) == nil && joining.echo(uuid: nil, turnInFlight: true) == nil)
+                record("during turn: nothing is answered before the CLI echoes it",
+                       joining.takeJoined().isEmpty && joining.replyIds == ["r1", "r2"])
+                record("during turn: the turn that took it answers it, once",
+                       joining.echo(uuid: "u1", turnInFlight: true) == .joined && joining.takeJoined() == ["r1"]
+                           && joining.takeJoined().isEmpty && joining.replyIds == ["r2"])
+                let ended = Date(timeIntervalSince1970: 1000)
+                record("during turn: one not read by the result is due right after it, and not for ever",
+                       joining.isDue(turnEndedAt: ended, now: ended.addingTimeInterval(1))
+                           && !joining.isDue(turnEndedAt: ended, now: ended.addingTimeInterval(6))
+                           && !JoiningReplies().isDue(turnEndedAt: ended, now: ended))
+                record("during turn: one echoed after the result starts its own turn",
+                       joining.echo(uuid: "u2", turnInFlight: false) == .startedTurn(replyId: "r2")
+                           && joining.replyIds.isEmpty && joining.takeJoined().isEmpty)
+                record("during turn: replyIds lists the starter first, and is absent when nothing joined",
+                       ShimProcess.turnReplyIds(started: "a", joined: ["b", "c"]) == ["a", "b", "c"]
+                           && ShimProcess.turnReplyIds(started: nil, joined: ["b"]) == ["b"]
+                           && ShimProcess.turnReplyIds(started: "a", joined: []) == nil)
+                record("during turn: the wire says joining, not injected",
+                       ControlProtocol.replyWire(.joining, replyId: "r")["disposition"] as? String == "joining"
+                           && ControlProtocol.replyWire(.joining, replyId: "r")["ok"] as? Bool == true)
                 // `listen`: addressee convention, cursor wire, filter, and the scan's gap rules.
                 record("listen addressee: Written for: names the reader",
                        ControlEvent.addressee(of: "\n  Written for: Engineer.\nbody") == "Engineer")
