@@ -30,6 +30,7 @@ LISTEN_EVENTS = {
     "asking",
     "addressed",
     "turn_interrupted",
+    "spoken_line",
     "session_opened",
     "session_closed",
 }
@@ -152,6 +153,10 @@ def main(argv):
         help="ask as this person from a bound Slack thread: the turn is held to reads",
     )
 
+    type_p = sub.add_parser("type", help="type_message: submit text in the session's pane, as if typed there")
+    add_session_flags(type_p, require=True)
+    type_p.add_argument("--text", required=True)
+
     for name, help_text in (
         ("status", "session_status"),
         ("reply", "latest_reply"),
@@ -199,7 +204,7 @@ def main(argv):
         dest="events",
         action="append",
         choices=sorted(LISTEN_EVENTS),
-        help="repeatable; default every event except addressed",
+        help="repeatable; default every event except addressed and spoken_line",
     )
     listen_p.add_argument(
         "--to",
@@ -509,6 +514,9 @@ def build(args):
         if args.slack_asker is not None:
             params["slackAsker"] = args.slack_asker
         return "send_message", params
+    if args.cmd == "type":
+        params["text"] = args.text
+        return "type_message", params
     if args.cmd == "stop":
         return "stop_session", params
     if args.cmd == "pending":

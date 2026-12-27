@@ -526,6 +526,30 @@ enum ControlProtocol {
         return .success(SendMessage(text: text, slackAsker: asker))
     }
 
+    /// What `type_message` asks the GUI to submit in a session's pane. `id` names the request in the
+    /// GUI's answer, `message_typed`.
+    struct TypeMessage: Equatable {
+        let id: String
+        /// The daemon's key of the session.
+        let key: String
+        let text: String
+
+        static let frameType = "type_message"
+        var frame: [String: Any] { ["type": Self.frameType, "id": id, "key": key, "text": text] }
+
+        init(id: String, key: String, text: String) {
+            self.id = id
+            self.key = key
+            self.text = text
+        }
+
+        init?(frame: [String: Any]) {
+            guard let id = frame["id"] as? String, let key = frame["key"] as? String,
+                  let text = frame["text"] as? String, !text.isEmpty else { return nil }
+            self.init(id: id, key: key, text: text)
+        }
+    }
+
     /// What `show_session` asks the GUI to put in a pane. `machineId` names another Mac, nil this
     /// one. For a closed session here the daemon fills in the rest, so the GUI need not resolve it.
     struct ShowSession: Equatable {

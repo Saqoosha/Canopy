@@ -90,6 +90,12 @@ final class ControlSession {
             reply(request, ["ok": true])
         case "mirror_status": reply(request, ["status": MirrorServerStatus.shared.state.wire])
         case "send_message": sendMessage(request)
+        case "type_message": typeMessage(request)
+        case "message_typed":
+            guard isLocal else { return fail(request, "local clients only") }
+            guard let id = request.params["id"] as? String else { return fail(request, "id is required") }
+            TypedMessages.finish(id: id, TypedMessages.Outcome(wire: request.params))
+            reply(request, ["ok": true])
         case "session_status": sessionStatus(request)
         case "latest_reply": latestReply(request)
         case "wait_turn": waitTurn(request)
@@ -160,6 +166,25 @@ final class ControlSession {
     func push(_ frame: [String: Any]) {
         guard !stopped else { return }
         send(frame)
+    }
+
+    /// Submits text in the session's pane, as if typed there. Only a local client may: it types on
+    /// the screen of whoever sits here.
+    private func typeMessage(_ request: ControlProtocol.Request) {
+        guard isLocal else { return fail(request, "local clients only") }
+        let text = (request.params["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return fail(request, "The message was empty") }
+        guard let session = requestedSession(request) else { return }
+        let message = ControlProtocol.TypeMessage(id: UUID().uuidString, key: session.id.uuidString, text: text)
+        guard ControlBroadcast.toLocalSubscribers(message.frame) > 0 else { return failNoGUI(request) }
+        TypedMessages.wait(id: message.id) { [weak self] outcome in
+            guard let self, !self.stopped else { return }
+            switch outcome {
+            case .typed: self.reply(request, ["ok": true])
+            case .failed(let why): self.fail(request, why, code: "not_typed")
+            case .unknown: self.fail(request, "Canopy could not tell whether the message went in", code: "no_answer")
+            }
+        }
     }
 
     private func sendMessage(_ request: ControlProtocol.Request) {

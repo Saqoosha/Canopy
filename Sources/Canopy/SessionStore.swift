@@ -497,6 +497,29 @@ final class SessionStore {
         return false
     }
 
+    /// `type_message`: submits the text in that session's pane.
+    func typeIntoPane(_ message: ControlProtocol.TypeMessage) async -> TypedMessages.Outcome {
+        guard let session = openSessions.first(where: { $0.daemonKey == message.key }),
+              paneIndex(forSession: session.id) != nil, let webView = session.webView
+        else { return .failed("the session has no pane") }
+        // The page does not notice a lost connection: its `send` would end well and reach nobody.
+        guard session.connection.status == .connected else { return .failed("the pane is not connected") }
+        let answer: Any?
+        do {
+            answer = try await webView.callAsyncJavaScript(PanePromptScript.body, arguments: ["text": message.text], contentWorld: .page)
+        } catch {
+            logger.error("type_message: \(String(describing: error), privacy: .public)")
+            return .unknown
+        }
+        var outcome = PanePromptScript.outcome(answer)
+        if outcome == .typed, session.connection.status != .connected { outcome = .unknown }
+        if outcome != .typed {
+            // `error`: an extension update that moved what the script looks for shows up only here.
+            logger.error("type_message: the page answered \(String(describing: answer), privacy: .public)")
+        }
+        return outcome
+    }
+
     /// `show_session`: a session found by the find-session skill, in a pane of its own so the
     /// answer stays readable. Another Mac's opens as a mirror pane, and one running there is joined.
     func showSession(_ show: ControlProtocol.ShowSession) {

@@ -2968,6 +2968,79 @@ enum SidebarLogicProbe {
                 record("control turn: replyId nil with nothing control-owned yields latestText",
                        snap(nil, inFlight: nil, queued: [], finishedId: nil, finished: [:], latestText: "latest")
                            == ShimProcess.ControlTurnSnapshot(state: "idle", replyId: nil, text: "latest", turnDone: false))
+                // `type_message`, and the lines a voice client reads aloud.
+                let typed = ControlProtocol.TypeMessage(id: "i", key: "k", text: "hi")
+                record("type_message: the frame reads back as the same message",
+                       typed.frame["type"] as? String == ControlProtocol.TypeMessage.frameType
+                           && ControlProtocol.TypeMessage(frame: typed.frame) == typed)
+                record("type_message: a frame without text is unreadable",
+                       ControlProtocol.TypeMessage(frame: ["id": "i", "key": "k", "text": ""]) == nil)
+                var typedAnswers: [TypedMessages.Outcome] = []
+                TypedMessages.wait(id: "probe") { typedAnswers.append($0) }
+                TypedMessages.finish(id: "probe", .typed)
+                TypedMessages.finish(id: "probe", .unknown)
+                record("type_message: the first answer counts, and one after it does nothing", typedAnswers == [.typed])
+                typedAnswers = []
+                TypedMessages.wait(id: "late", timeout: .milliseconds(20)) { typedAnswers.append($0) }
+                let typedDeadline = Date().addingTimeInterval(5)
+                while typedAnswers.isEmpty, Date() < typedDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+                TypedMessages.finish(id: "late", .typed)
+                record("type_message: without an answer it is unknown, and a late one changes nothing", typedAnswers == [.unknown])
+                record("type_message: only the page's own word counts as typed",
+                       PanePromptScript.outcome("sent") == .typed && PanePromptScript.outcome("pending") == .unknown
+                           && PanePromptScript.outcome(nil) == .unknown && PanePromptScript.outcome("send failed: x") == .unknown
+                           && PanePromptScript.outcome("no session") == .failed("the page did not take it (no session)"))
+                let paneStore = SessionStore()
+                let paneless = OpenSession(origin: .local(URL(fileURLWithPath: "/r/p")), resumeId: "paneless", title: "T", project: "p", status: .live)
+                paneless.daemonKey = "k"
+                paneStore._probeSeedOpenSessions([paneless])
+                var panelessOutcome: TypedMessages.Outcome?
+                Task { @MainActor in panelessOutcome = await paneStore.typeIntoPane(typed) }
+                while panelessOutcome == nil, Date() < typedDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+                record("type_message: a session without a pane is refused", panelessOutcome == .failed("the session has no pane"))
+                func delta(_ text: String) -> [String: Any] {
+                    ["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]]
+                }
+                var scanner = SpokenLineScanner()
+                record("spoken line: nothing until the line has ended",
+                       scanner.take(delta("\(SpokenLineScanner.mark) Done")).isEmpty && scanner.take(delta(". It wor")).isEmpty)
+                record("spoken line: complete at the line break, without the mark",
+                       scanner.take(delta("ks.\nThe details")) == ["Done. It works."])
+                record("spoken line: other lines are not spoken, markdown before the mark is ignored",
+                       scanner.take(delta(" follow \(SpokenLineScanner.mark) here.\n> **\(SpokenLineScanner.mark) Two\n")) == ["Two"])
+                _ = scanner.take(delta("\(SpokenLineScanner.mark) Last"))
+                record("spoken line: the last one ends with its block",
+                       scanner.take(["type": "content_block_stop"]) == ["Last"] && scanner.take(["type": "content_block_stop"]).isEmpty)
+                _ = scanner.take(delta("\(SpokenLineScanner.mark) cut o"))
+                _ = scanner.take(["type": "message_start"])
+                record("spoken line: a message cut off does not run into the next", scanner.take(delta("ff\n")).isEmpty)
+                let mark = SpokenLineScanner.mark
+                record("spoken line: emphasis around the line and a carriage return are dropped",
+                       scanner.take(delta("**\(mark) Done**\r\n\(mark)\r\n\(mark) 2 * 3 *\n")) == ["Done", "2 * 3 *"])
+                record("spoken line: every line of one chunk, and one that comes in pieces",
+                       scanner.take(delta("\(mark) A\n\(mark) B\n> ")) == ["A", "B"]
+                           && ["\(mark)", " Hi"].allSatisfy { scanner.take(delta($0)).isEmpty } && scanner.take(delta("\n")) == ["Hi"])
+                record("spoken line: thinking and tool input are not spoken",
+                       ["thinking", "partial_json"].allSatisfy {
+                           scanner.take(["type": "content_block_delta", "delta": [$0: "\(mark) x\n"]]).isEmpty
+                       })
+                let speaker = OpenSession(origin: .local(URL(fileURLWithPath: "/r/p")), resumeId: "speaker", title: "T", project: "p", status: .live)
+                let speakerShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: false)
+                speakerShim.boundSession = speaker
+                func stream(_ event: [String: Any], parent: Any = NSNull()) {
+                    speakerShim.trackWorkingState(["type": "from-extension", "message": ["type": "io_message", "message": [
+                        "type": "stream_event", "parent_tool_use_id": parent, "event": event,
+                    ] as [String: Any]] as [String: Any]])
+                }
+                stream(delta("\(mark) Main "))
+                stream(delta("\(mark) Sub\n"), parent: "toolu_1")
+                stream(["type": "message_start"], parent: "toolu_1")
+                stream(delta("line\n"))
+                record("spoken line: the event log gets the main conversation's lines only",
+                       ControlEventLog.shared.events.filter { $0.sessionId == "speaker" && $0.kind == .spokenLine }.map(\.text) == ["Main line"])
+                record("listen: spoken_line only for a client that asks",
+                       ((try? ControlListenParams.parse([:]).get())?.filter.kinds.contains("spoken_line")) == false
+                           && (try? ControlListenParams.parse(["events": ["spoken_line"]]).get())?.filter.kinds == ["spoken_line"])
                 // `listen`: addressee convention, cursor wire, filter, and the scan's gap rules.
                 record("listen addressee: Written for: names the reader",
                        ControlEvent.addressee(of: "\n  Written for: Engineer.\nbody") == "Engineer")
@@ -3022,7 +3095,7 @@ enum SidebarLogicProbe {
                     ControlEvent(seq: seq, kind: kind, key: key, sessionId: "s-\(key)", title: "t",
                                  at: Date(timeIntervalSince1970: 0), addressedTo: to)
                 }
-                let everyKind = ControlListenFilter(kinds: ControlListenFilter.kindNames.subtracting(["addressed"]))
+                let everyKind = ControlListenFilter(kinds: ControlListenFilter.kindNames.subtracting(["addressed", "spoken_line"]))
                 record("listen filter: addressed matches only a turn naming someone",
                        ControlListenFilter(kinds: ["addressed"]).matches(listenEvent(1, .turnDone, to: "Engineer"))
                            && !ControlListenFilter(kinds: ["addressed"]).matches(listenEvent(1, .turnDone)))
@@ -3040,7 +3113,7 @@ enum SidebarLogicProbe {
                     if case .success(let parsed) = ControlListenParams.parse(params) { return parsed }
                     return nil
                 }
-                record("listen params: no events means every kind except addressed",
+                record("listen params: no events means every kind except addressed and spoken_line",
                        listenParse([:])?.filter.kinds == everyKind.kinds && listenParse([:])?.since == nil
                            && listenParse([:])?.timeout == ControlListenParams.defaultTimeout)
                 record("listen params: addressedTo alone means addressed",
@@ -8018,7 +8091,39 @@ enum SidebarLogicProbe {
                            $0["type"] as? String == ControlProtocol.showSessionFrameType
                                && $0["directory"] as? String == "/r/p" && $0["title"] as? String == "Open one"
                        })
+            func ask(_ session: ControlSession, _ id: String, _ verb: String, _ params: [String: Any]) {
+                session.handle(["type": "request", "id": id, "verb": verb, "params": params])
+            }
+            func typeReply(_ id: String, answer: [String: Any]) -> [String: Any]? {
+                ask(daemon, id, "type_message", ["sessionId": daemonOpenId, "text": id])
+                guard let frame = daemonFrames.first(where: {
+                    $0["type"] as? String == ControlProtocol.TypeMessage.frameType && $0["text"] as? String == id
+                }), frame["key"] as? String == daemonOpen.id.uuidString else { return nil }
+                ask(daemon, "\(id)-answer", "message_typed", answer.merging(["id": frame["id"] ?? ""]) { $1 })
+                return daemonFrames.first { $0["id"] as? String == id }
+            }
+            record("type_message: the client hears that it was typed",
+                   (typeReply("t1", answer: TypedMessages.Outcome.typed.wire)?["result"] as? [String: Any])?["ok"] as? Bool == true)
+            let notTyped = typeReply("t2", answer: TypedMessages.Outcome.failed("why").wire)
+            record("type_message: a refusal is not_typed, with the reason",
+                   notTyped?["errorCode"] as? String == "not_typed" && notTyped?["error"] as? String == "why")
+            record("type_message: anything unclear is no_answer, never typed",
+                   typeReply("t3", answer: TypedMessages.Outcome.unknown.wire)?["errorCode"] as? String == "no_answer"
+                       && typeReply("t4", answer: ["failure": 1])?["errorCode"] as? String == "no_answer")
+            let typingPeer = ControlSession(store: daemonStore, isLocal: false, allowBypass: { false }) { tcpFrames.append($0) }
+            ask(typingPeer, "peer-type", "type_message", ["sessionId": daemonOpenId, "text": "x"])
+            ask(typingPeer, "peer-typed", "message_typed", ["id": "x", "typed": true])
+            record("type_message: a TCP peer can neither type nor answer",
+                   ["peer-type", "peer-typed"].allSatisfy { id in
+                       tcpFrames.first { $0["id"] as? String == id }?["error"] as? String == "local clients only"
+                   })
+            typingPeer.stop()
             daemon.stop()
+            let windowless = ControlSession(store: daemonStore, isLocal: true, allowBypass: { false }) { daemonFrames.append($0) }
+            ask(windowless, "t5", "type_message", ["sessionId": daemonOpenId, "text": "x"])
+            record("type_message: with no window connected it says no_gui",
+                   daemonFrames.first { $0["id"] as? String == "t5" }?["errorCode"] as? String == "no_gui")
+            windowless.stop()
             record("bridge dirs: the scrub keeps an inherited value",
                    ShimProcess.scrubbingCanopyAssignedKeys(["CLAUDE_CODE_PLUGIN_DIRS": "/a"])["CLAUDE_CODE_PLUGIN_DIRS"] == "/a")
             record("coordinator: an inherited coordinator mode is scrubbed",

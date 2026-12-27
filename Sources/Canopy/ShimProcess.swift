@@ -8788,6 +8788,16 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         return text
     }
 
+    private var spokenLines = SpokenLineScanner()
+
+    private func recordSpokenLines(_ ioMsg: [String: Any]) {
+        guard ioMsg["type"] as? String == "stream_event", Self.isMainConversationMessage(ioMsg),
+              let event = ioMsg["event"] as? [String: Any] else { return }
+        for line in spokenLines.take(event) {
+            ControlEventLog.shared.record(.spokenLine, session: boundSession, text: line, prompt: turnPrompt)
+        }
+    }
+
     private func collectTurnText(_ ioMsg: [String: Any]) {
         guard let frame = Self.mainTurnText(ioMsg) else { return }
         turnAssistantError = ioMsg["error"] as? String
@@ -8821,6 +8831,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         switch ioType {
         case "assistant", "stream_event":
             collectTurnText(ioMsg)
+            recordSpokenLines(ioMsg)
             detectAskUserQuestion(in: ioMsg)
             detectBackgroundTaskLaunch(in: ioMsg)
             detectTaskStopLaunch(in: ioMsg)
