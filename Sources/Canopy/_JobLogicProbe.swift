@@ -311,8 +311,8 @@ enum JobLogicProbe {
         record("job display: no job keeps the activity", JobDisplay.ringActivity(.idle, jobs: []) == .idle, "")
         let doneJob = JobSnapshot(label: "x", done: 10, total: 10, etaAt: nil, state: .done, stalledSince: nil)
         record("job display: all done shows jobs only until the row is seen",
-               !JobDisplay.showsJobs([doneJob], isUnread: false) && JobDisplay.showsJobs([doneJob], isUnread: true)
-                   && JobDisplay.showsJobs([doneJob, running], isUnread: false) && !JobDisplay.showsJobs([], isUnread: true), "")
+               !JobDisplay.showsJobs([doneJob], hasUnseenJobs: false) && JobDisplay.showsJobs([doneJob], hasUnseenJobs: true)
+                   && JobDisplay.showsJobs([doneJob, running], hasUnseenJobs: false) && !JobDisplay.showsJobs([], hasUnseenJobs: true), "")
 
         record("job display: a stalled job puts an idle row in Needs you",
                JobDisplay.statusGroup(.idle, jobs: [stalled]) == .needsYou, "")
@@ -334,6 +334,22 @@ enum JobLogicProbe {
                      interactionSeq: 0, secondsSincePresence: 1000, isAppActive: false)
         let seenDone = fresh.unread.contains(id)
         record("job display: a job already done when first seen does not mark unread", !seenDone, "")
+
+        var seen = MacroPadUnreadTracker()
+        func turn(thinking: Bool, jobDone: Bool, actedAt seq: UInt64) -> (unread: Bool, unseenJobs: Bool) {
+            seen.update([.init(id: id, isThinking: thinking, jobDone: jobDone, doneIds: jobDone ? ["a"] : [])],
+                        lastInteractedSessionId: id, interactionSeq: seq, secondsSincePresence: 0, isAppActive: true)
+            return (seen.unread.contains(id), seen.unseenJobs.contains(id))
+        }
+        _ = turn(thinking: false, jobDone: false, actedAt: 1)
+        let atFinish = turn(thinking: true, jobDone: true, actedAt: 1)
+        let sameTurnEnds = turn(thinking: false, jobDone: true, actedAt: 1)
+        record("job display: a finished job's bars stay through a turn that ends before the row is seen",
+               atFinish == (true, true) && sameTurnEnds == (true, true), "\(atFinish) \(sameTurnEnds)")
+        let acknowledged = turn(thinking: true, jobDone: true, actedAt: 2)
+        let laterTurnEnds = turn(thinking: false, jobDone: true, actedAt: 2)
+        record("job display: once seen, a later turn marks the row unread without the done bars",
+               acknowledged == (false, false) && laterTurnEnds == (true, false), "\(acknowledged) \(laterTurnEnds)")
     }
 
     @MainActor
@@ -519,6 +535,7 @@ enum JobLogicProbe {
                (localSent.last?["error"] as? String)?.hasPrefix("id must be") == true, "\(localSent)")
     }
 
+    @MainActor
     private static func wire(_ record: (String, Bool, String) -> Void) {
         let job = JobSnapshot(label: "IG LOD", done: 328, total: 793, etaAt: Date(timeIntervalSince1970: 1_003_300),
                               state: .running, stalledSince: nil, note: "ssh の認証に失敗")
@@ -554,6 +571,7 @@ enum JobLogicProbe {
     }
 
     /// Several jobs per session, and jobs without a probe.
+    @MainActor
     private static func multiJob(_ record: (String, Bool, String) -> Void, job: JobSnapshot, stalled: JobSnapshot,
                                  rows: ([JobSnapshot]) -> ControlProtocol.SessionRow) {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
@@ -663,6 +681,7 @@ enum JobLogicProbe {
     }
 
     /// Background subagents shown as uncounted jobs (`JobWatcher.agentSync`).
+    @MainActor
     private static func agentJobs(_ record: (String, Bool, String) -> Void, t0: Date) {
         let a = "toolu_01Sbf4yXFDLgMqGevx3mtiA6", b = "toolu_019EjbZatUjSsrnKS5oX6JM7"
         let longLabel = String(repeating: "x", count: JobSpec.labelLimit + 5)
@@ -713,6 +732,24 @@ enum JobLogicProbe {
         record("agent jobs: a running agent job does not hold its session; a running canopyctl job does",
                agentSnap.agent && agentSnap.state == .running && !JobWatcher.holdsSession(agentSnap, now: t0)
                    && JobWatcher.holdsSession(trainSnap, now: t0), "")
+
+        let keyA = JobSpec.key(resumeId: "A", id: JobSpec.agentJobId(toolUseId: a))
+        let keyB = JobSpec.key(resumeId: "A", id: JobSpec.agentJobId(toolUseId: b))
+        var spent = other
+        spent[keyA]?.lastState = .done
+        spent[keyB]?.lastState = .done
+        record("agent jobs: a done agent's bar stays while another job of the session runs",
+               JobWatcher.spentAgentKeys(spent, resumeId: "A").isEmpty, "")
+        spent[JobSpec.key(resumeId: "A", id: "train")]?.lastState = .done
+        record("agent jobs: once every job is done the agents' go, and only that session's agents'",
+               Set(JobWatcher.spentAgentKeys(spent, resumeId: "A")) == [keyA, keyB], "")
+        // Through the live watcher, with a session id no real session has.
+        let watcher = JobWatcher.shared, liveId = "probe-spent-agent"
+        watcher.syncAgents(resumeId: liveId, running: [(a, "Fit the plant")])
+        let liveRunning = watcher.snapshots(resumeId: liveId).count
+        watcher.syncAgents(resumeId: liveId, running: [])
+        record("agent jobs: the last agent to end leaves no job behind",
+               liveRunning == 1 && watcher.snapshots(resumeId: liveId).isEmpty, "running=\(liveRunning)")
 
         var finishedTrain = tracks
         finishedTrain[JobSpec.key(resumeId: "A", id: "train")]?.lastState = .done

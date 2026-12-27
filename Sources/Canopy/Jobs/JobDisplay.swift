@@ -55,9 +55,9 @@ enum JobDisplay {
     }
 
     /// Whether the row draws its bars and job summary. All jobs done: only until the row
-    /// is seen, then the row reads as any other.
-    static func showsJobs(_ jobs: [JobSnapshot], isUnread: Bool) -> Bool {
-        !jobs.isEmpty && (isUnread || jobs.contains { $0.state != .done })
+    /// is seen, then the row reads as any other, later turns included.
+    static func showsJobs(_ jobs: [JobSnapshot], hasUnseenJobs: Bool) -> Bool {
+        !jobs.isEmpty && (hasUnseenJobs || jobs.contains { $0.state != .done })
     }
 
     /// The row's right edge: top line, optional bottom line, and whether the top is red.
