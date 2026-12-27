@@ -305,7 +305,8 @@ Params: `key` and/or `sessionId`, and `text`. The result is `{"ok":true}`; there
 is no `replyId`, so match the answer by `prompt` on `turn_done`. Errors carry an
 `errorCode`: `no_gui` when no Canopy window is connected, `not_typed` when the
 session has no pane or its page did not take the text. Nothing was sent then,
-and `send_message` still works.
+and `send_message` still works. `no_answer` is different: the window did not say
+within 10 s, the text may be in, and sending it again could say it twice.
 
 ### `slack_bind`, `slack_unbind`, `slack_bindings`
 

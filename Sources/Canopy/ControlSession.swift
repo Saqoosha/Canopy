@@ -94,7 +94,7 @@ final class ControlSession {
         case "message_typed":
             guard isLocal else { return fail(request, "local clients only") }
             guard let id = request.params["id"] as? String else { return fail(request, "id is required") }
-            TypedMessages.finish(id: id, failure: request.params["failure"] as? String)
+            TypedMessages.finish(id: id, (request.params["failure"] as? String).map { .failed($0) } ?? .typed)
             reply(request, ["ok": true])
         case "session_status": sessionStatus(request)
         case "latest_reply": latestReply(request)
@@ -177,10 +177,13 @@ final class ControlSession {
         guard let session = requestedSession(request) else { return }
         let message = ControlProtocol.TypeMessage(id: UUID().uuidString, key: session.id.uuidString, text: text)
         guard ControlBroadcast.toLocalSubscribers(message.frame) > 0 else { return failNoGUI(request) }
-        TypedMessages.wait(id: message.id) { [weak self] failure in
+        TypedMessages.wait(id: message.id) { [weak self] outcome in
             guard let self, !self.stopped else { return }
-            if let failure { return self.fail(request, failure, code: "not_typed") }
-            self.reply(request, ["ok": true])
+            switch outcome {
+            case .typed: self.reply(request, ["ok": true])
+            case .failed(let why): self.fail(request, why, code: "not_typed")
+            case .unknown: self.fail(request, "the Canopy window did not answer; the text may still be in", code: "no_answer")
+            }
         }
     }
 

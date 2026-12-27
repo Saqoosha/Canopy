@@ -2975,11 +2975,11 @@ enum SidebarLogicProbe {
                            && ControlProtocol.TypeMessage(frame: typed.frame) == typed)
                 record("type_message: a frame without text is unreadable",
                        ControlProtocol.TypeMessage(frame: ["id": "i", "key": "k", "text": ""]) == nil)
-                var typedAnswers: [String?] = []
+                var typedAnswers: [TypedMessages.Outcome] = []
                 TypedMessages.wait(id: "probe") { typedAnswers.append($0) }
-                TypedMessages.finish(id: "probe", failure: nil)
-                TypedMessages.finish(id: "probe", failure: "late")
-                record("type_message: the first answer counts, and a timeout after it does nothing", typedAnswers == [nil])
+                TypedMessages.finish(id: "probe", .typed)
+                TypedMessages.finish(id: "probe", .unknown)
+                record("type_message: the first answer counts, and a timeout after it does nothing", typedAnswers == [.typed])
                 func delta(_ text: String) -> [String: Any] {
                     ["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]]
                 }
