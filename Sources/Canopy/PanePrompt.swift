@@ -32,8 +32,9 @@ enum PanePromptScript {
     static func outcome(_ answer: Any?) -> TypedMessages.Outcome {
         switch answer as? String {
         case "sent": .typed
-        case "pending", nil: .unknown
-        case let why?: .failed("the page did not take it (\(why))")
+        case let why? where ["no composer", "no session"].contains(why): .failed("the page did not take it (\(why))")
+        // `send` also fails when the person takes the text back, and then nobody may send it again.
+        default: .unknown
         }
     }
 }

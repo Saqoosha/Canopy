@@ -2988,7 +2988,7 @@ enum SidebarLogicProbe {
                 record("type_message: without an answer it is unknown, and a late one changes nothing", typedAnswers == [.unknown])
                 record("type_message: only the page's own word counts as typed",
                        PanePromptScript.outcome("sent") == .typed && PanePromptScript.outcome("pending") == .unknown
-                           && PanePromptScript.outcome(nil) == .unknown
+                           && PanePromptScript.outcome(nil) == .unknown && PanePromptScript.outcome("send failed: x") == .unknown
                            && PanePromptScript.outcome("no session") == .failed("the page did not take it (no session)"))
                 let paneStore = SessionStore()
                 let paneless = OpenSession(origin: .local(URL(fileURLWithPath: "/r/p")), resumeId: "paneless", title: "T", project: "p", status: .live)

@@ -12,7 +12,9 @@ nonisolated struct SpokenLineScanner: Equatable, Sendable {
         switch event["type"] as? String {
         case "content_block_delta":
             guard let delta = event["delta"] as? [String: Any], let text = delta["text"] as? String else { return [] }
-            var lines = (line + text).components(separatedBy: "\n")
+            line += text
+            guard text.utf8.contains(10) else { return [] }
+            var lines = line.components(separatedBy: "\n")
             line = lines.removeLast()
             return lines.compactMap(Self.spoken)
         case "content_block_stop":

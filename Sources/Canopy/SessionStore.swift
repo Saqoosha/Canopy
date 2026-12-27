@@ -511,7 +511,8 @@ final class SessionStore {
             logger.error("type_message: \(String(describing: error), privacy: .public)")
             return .unknown
         }
-        let outcome = PanePromptScript.outcome(answer)
+        var outcome = PanePromptScript.outcome(answer)
+        if outcome == .typed, session.connection.status != .connected { outcome = .unknown }
         if outcome != .typed {
             // `error`: an extension update that moved what the script looks for shows up only here.
             logger.error("type_message: the page answered \(String(describing: answer), privacy: .public)")

@@ -305,11 +305,12 @@ itself, such as `/export`, do not.
 
 Params: `key` and/or `sessionId`, and `text`. The result is `{"ok":true}`; there
 is no `replyId`, so match the answer by `prompt` on `turn_done`; a turn that
-took in several messages names the last. An error means nothing was sent, so `send_message` can be tried: `errorCode` is `no_gui` when no
-Canopy window is connected, and `not_typed` when the session has no connected
-pane or its page did not take the text. `no_answer` is different: Canopy could not tell
-within 10 s whether the text went in, so sending it again could say it twice. A
-connection lost before the answer means the same.
+took in several messages names the last. An error means nothing was sent, so
+`send_message` can be tried: `errorCode` is `no_gui` when no Canopy window is
+connected, and `not_typed` when the session has no connected pane or its page
+did not take the text. `no_answer` is different: the text may have gone in, or
+the person took it back, so do not send it again. A connection lost before the
+answer means the same.
 
 ### `slack_bind`, `slack_unbind`, `slack_bindings`
 
