@@ -497,6 +497,26 @@ final class SessionStore {
         return false
     }
 
+    /// `type_message`: submits the text in that session's pane. Nil when it went in, else why not.
+    func typeIntoPane(_ message: ControlProtocol.TypeMessage) async -> String? {
+        guard let session = openSessions.first(where: { $0.daemonKey == message.key }),
+              paneIndex(forSession: session.id) != nil, let webView = session.webView
+        else { return "the session has no pane" }
+        let result: Any?
+        do {
+            result = try await webView.callAsyncJavaScript(PanePromptScript.body, arguments: ["text": message.text], contentWorld: .page)
+        } catch {
+            logger.error("type_message: \(error.localizedDescription, privacy: .public)")
+            return "the page raised an error"
+        }
+        guard (result as? String).flatMap(PanePromptScript.Outcome.init(rawValue:)) == .sent else {
+            // `error`: an extension update that moved what the script looks for shows up only here.
+            logger.error("type_message: the page answered \(String(describing: result), privacy: .public)")
+            return "the page would not take it"
+        }
+        return nil
+    }
+
     /// `show_session`: a session found by the find-session skill, in a pane of its own so the
     /// answer stays readable. Another Mac's opens as a mirror pane, and one running there is joined.
     func showSession(_ show: ControlProtocol.ShowSession) {

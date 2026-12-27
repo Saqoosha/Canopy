@@ -17,6 +17,8 @@ nonisolated struct ControlEvent: Equatable, Sendable, Codable {
         /// A turn ended without a `result`: its CLI was stopped, died, or the daemon exited.
         /// Never resent by the daemon.
         case turnInterrupted = "turn_interrupted"
+        /// The running turn wrote a line to be read aloud (`SpokenLineScanner`). Only for a client that asks.
+        case spokenLine = "spoken_line"
         case sessionOpened = "session_opened"
         case sessionClosed = "session_closed"
         /// Not recorded: what `listen` returns when the cursor cannot be
@@ -253,7 +255,7 @@ nonisolated struct ControlListenParams: Equatable, Sendable {
     static let maxTimeout: TimeInterval = 3600
 
     static func parse(_ params: [String: Any]) -> Result<ControlListenParams, ControlProtocol.ControlError> {
-        var kinds = ControlListenFilter.kindNames.subtracting(["addressed"])
+        var kinds = ControlListenFilter.kindNames.subtracting(["addressed", ControlEvent.Kind.spokenLine.rawValue])
         // A JSON null is the same as leaving the param out.
         let params = params.filter { !($0.value is NSNull) }
         if params["addressedTo"] != nil, !(params["addressedTo"] is String) {

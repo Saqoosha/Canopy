@@ -293,6 +293,20 @@ A `refused` result also carries `reasonCode`, for deciding whether to retry:
 A busy session is not refused; the message is `queued`. Blank `text` never
 reaches this table: it is an `error` response before anything is queued.
 
+### `type_message`
+
+Local socket only. Submits text in the session's pane on this Mac, as if it had
+been typed and sent there. The page then does what it does with typed text: it
+shows it as queued while a turn runs, lets the person edit or remove it, and
+hands it to that turn. A draft in the composer is left alone. Text that starts
+with `/` is a slash command, as it is when typed.
+
+Params: `key` and/or `sessionId`, and `text`. The result is `{"ok":true}`; there
+is no `replyId`, so match the answer by `prompt` on `turn_done`. Errors carry an
+`errorCode`: `no_gui` when no Canopy window is connected, `not_typed` when the
+session has no pane or its page did not take the text. Nothing was sent then,
+and `send_message` still works.
+
 ### `slack_bind`, `slack_unbind`, `slack_bindings`
 
 Local and TCP clients alike: a TCP client binds a session on the Mac it is
@@ -430,7 +444,7 @@ Params, all optional:
 
 | Param | Meaning |
 |---|---|
-| `events` | Array of event names to wait for. Default: every event except `addressed`. Unknown names are an error |
+| `events` | Array of event names to wait for. Default: every event except `addressed` and `spoken_line`. Unknown names are an error |
 | `key`, `sessionId` | Only events from that session. Without `since` it must be open (else `no such session`); with `since` a session that has since closed is still read from the log |
 | `addressedTo` | Only `addressed` turns whose reader contains this text (case-insensitive). Alone, it means `events: ["addressed"]`; with `events`, those must include `addressed` |
 | `since` | A `cursor` string from an earlier `listen`. The first matching event after it is returned at once. Omitted: only events after this request |
@@ -446,6 +460,7 @@ Events:
 |---|---|
 | `turn_done` | A main-conversation turn ended, whoever started it (Mac, phone, control API) |
 | `addressed` | A filter, not a recorded kind: a `turn_done` whose reply names a reader (below). The returned `event` is `turn_done` with `addressedTo` |
+| `spoken_line` | The running turn finished writing a line that starts with 🔊. `text` is the line without the mark, `prompt` what the turn answers. For a voice client that asked the session for such lines: they come as they are written, `turn_done` only with the whole reply |
 | `turn_interrupted` | A turn ended without a `result`: its CLI was stopped, died, or the daemon exited (below). Never resent |
 | `permission` | A tool permission request arrived |
 | `asking` | An AskUserQuestion arrived |

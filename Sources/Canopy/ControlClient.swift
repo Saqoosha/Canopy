@@ -44,6 +44,7 @@ final class ControlClient {
     var onSessionState: (([ControlProtocol.SessionRow], Bool, [ControlProtocol.SessionRow]) -> Void)?
     var onUpgradeState: ((UpgradeState) -> Void)?
     var onShowSession: ((ControlProtocol.ShowSession) -> Void)?
+    var onTypeMessage: ((ControlProtocol.TypeMessage) -> Void)?
 
     private let endpoint: MirrorEndpoint
     private let token: String?
@@ -233,6 +234,12 @@ final class ControlClient {
                 return
             }
             onShowSession?(show)
+        case ControlProtocol.TypeMessage.frameType:
+            guard let message = ControlProtocol.TypeMessage(frame: dict) else {
+                logger.error("unreadable type_message from the daemon")
+                return
+            }
+            onTypeMessage?(message)
         case "response":
             if let (id, result) = correlator.finish(dict) { waiters.removeValue(forKey: id)?.resume(returning: result) }
         default:

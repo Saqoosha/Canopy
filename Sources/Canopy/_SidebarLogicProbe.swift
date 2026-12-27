@@ -2968,6 +2968,37 @@ enum SidebarLogicProbe {
                 record("control turn: replyId nil with nothing control-owned yields latestText",
                        snap(nil, inFlight: nil, queued: [], finishedId: nil, finished: [:], latestText: "latest")
                            == ShimProcess.ControlTurnSnapshot(state: "idle", replyId: nil, text: "latest", turnDone: false))
+                // `type_message`, and the lines a voice client reads aloud.
+                let typed = ControlProtocol.TypeMessage(id: "i", key: "k", text: "hi")
+                record("type_message: the frame reads back as the same message",
+                       typed.frame["type"] as? String == ControlProtocol.TypeMessage.frameType
+                           && ControlProtocol.TypeMessage(frame: typed.frame) == typed)
+                record("type_message: a frame without text is unreadable",
+                       ControlProtocol.TypeMessage(frame: ["id": "i", "key": "k", "text": ""]) == nil)
+                var typedAnswers: [String?] = []
+                TypedMessages.wait(id: "probe") { typedAnswers.append($0) }
+                TypedMessages.finish(id: "probe", failure: nil)
+                TypedMessages.finish(id: "probe", failure: "late")
+                record("type_message: the first answer counts, and a timeout after it does nothing", typedAnswers == [nil])
+                func delta(_ text: String) -> [String: Any] {
+                    ["type": "content_block_delta", "delta": ["type": "text_delta", "text": text]]
+                }
+                var scanner = SpokenLineScanner()
+                record("spoken line: nothing until the line has ended",
+                       scanner.take(delta("\(SpokenLineScanner.mark) Done")).isEmpty && scanner.take(delta(". It wor")).isEmpty)
+                record("spoken line: complete at the line break, without the mark",
+                       scanner.take(delta("ks.\nThe details")) == ["Done. It works."])
+                record("spoken line: other lines are not spoken, markdown before the mark is ignored",
+                       scanner.take(delta(" follow \(SpokenLineScanner.mark) here.\n> **\(SpokenLineScanner.mark) Two\n")) == ["Two"])
+                _ = scanner.take(delta("\(SpokenLineScanner.mark) Last"))
+                record("spoken line: the last one ends with its block",
+                       scanner.take(["type": "content_block_stop"]) == ["Last"] && scanner.take(["type": "content_block_stop"]).isEmpty)
+                _ = scanner.take(delta("\(SpokenLineScanner.mark) cut o"))
+                _ = scanner.take(["type": "message_start"])
+                record("spoken line: a message cut off does not run into the next", scanner.take(delta("ff\n")).isEmpty)
+                record("listen: spoken_line only for a client that asks",
+                       ((try? ControlListenParams.parse([:]).get())?.filter.kinds.contains("spoken_line")) == false
+                           && (try? ControlListenParams.parse(["events": ["spoken_line"]]).get())?.filter.kinds == ["spoken_line"])
                 // `listen`: addressee convention, cursor wire, filter, and the scan's gap rules.
                 record("listen addressee: Written for: names the reader",
                        ControlEvent.addressee(of: "\n  Written for: Engineer.\nbody") == "Engineer")
@@ -3022,7 +3053,7 @@ enum SidebarLogicProbe {
                     ControlEvent(seq: seq, kind: kind, key: key, sessionId: "s-\(key)", title: "t",
                                  at: Date(timeIntervalSince1970: 0), addressedTo: to)
                 }
-                let everyKind = ControlListenFilter(kinds: ControlListenFilter.kindNames.subtracting(["addressed"]))
+                let everyKind = ControlListenFilter(kinds: ControlListenFilter.kindNames.subtracting(["addressed", "spoken_line"]))
                 record("listen filter: addressed matches only a turn naming someone",
                        ControlListenFilter(kinds: ["addressed"]).matches(listenEvent(1, .turnDone, to: "Engineer"))
                            && !ControlListenFilter(kinds: ["addressed"]).matches(listenEvent(1, .turnDone)))
@@ -3040,7 +3071,7 @@ enum SidebarLogicProbe {
                     if case .success(let parsed) = ControlListenParams.parse(params) { return parsed }
                     return nil
                 }
-                record("listen params: no events means every kind except addressed",
+                record("listen params: no events means every kind except addressed and spoken_line",
                        listenParse([:])?.filter.kinds == everyKind.kinds && listenParse([:])?.since == nil
                            && listenParse([:])?.timeout == ControlListenParams.defaultTimeout)
                 record("listen params: addressedTo alone means addressed",

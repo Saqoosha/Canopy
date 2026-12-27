@@ -496,6 +496,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store?.applyDaemonSessions(rows, complete: complete, reaped: reaped)
         }
         client.onShowSession = { [weak store] show in store?.showSession(show) }
+        client.onTypeMessage = { [weak store, weak client] message in
+            Task { @MainActor in
+                let failure = await store?.typeIntoPane(message) ?? nil
+                var params: [String: Any] = ["id": message.id]
+                if let failure { params["failure"] = failure }
+                _ = await client?.request("message_typed", params)
+            }
+        }
         client.onUpgradeState = { state in
             PendingUpdate.shared.state = state
             // A daemon running the build it was waiting for means the restart landed.
