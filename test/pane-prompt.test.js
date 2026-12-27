@@ -22,24 +22,26 @@ test("hands the text to the page's session, as typed by a person", async () => {
   const calls = [];
   const session = { heldPrompts: {}, send: async (...args) => calls.push(args) };
   assert.strictEqual(await run(composerWith(session)), "sent");
-  assert.deepStrictEqual(calls, [["hi", [], false, { kind: "human" }, { canEdit: true, cancelParkedDialogs: false }]]);
+  assert.deepStrictEqual(calls, [["hi", [], false, { kind: "human" }, { canEdit: true, cancelParkedDialogs: false, expandMentions: false }]]);
 });
 
 test("says so when the page's send fails", async () => {
   const session = { heldPrompts: {}, send: async () => { throw new Error("no connection"); } };
-  assert.strictEqual(await run(composerWith(session)), "refused");
+  assert.strictEqual(await run(composerWith(session)), "send failed: Error: no connection");
 });
 
-test("a send that is still going counts as sent", async () => {
-  const session = { heldPrompts: {}, send: () => new Promise(() => {}) };
-  assert.strictEqual(await run(composerWith(session)), "sent");
+test("cannot tell when the send is still going", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answer = run(composerWith({ heldPrompts: {}, send: () => new Promise(() => {}) }));
+  t.mock.timers.tick(8000);
+  assert.strictEqual(await answer, "pending");
 });
 
 test("something else with a send is not the session", async () => {
-  assert.strictEqual(await run(composerWith({ send: async () => {} })), "no-session");
+  assert.strictEqual(await run(composerWith({ send: async () => {} })), "no session");
 });
 
 test("says so without a composer, and without React's key on it", async () => {
-  assert.strictEqual(await run(null), "no-composer");
-  assert.strictEqual(await run({}), "no-session");
+  assert.strictEqual(await run(null), "no composer");
+  assert.strictEqual(await run({}), "no session");
 });

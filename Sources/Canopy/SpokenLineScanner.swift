@@ -1,8 +1,7 @@
 import Foundation
 
 /// Finds the lines a session writes to be read aloud, as they are written: those that start with
-/// `mark`. `turn_done` has them too, but only when the whole reply is there, which for a long one
-/// was 14 s later (measured).
+/// `mark`. `turn_done` comes only with the whole reply, and without what was written before a tool call.
 nonisolated struct SpokenLineScanner: Equatable, Sendable {
     /// The voice client asks the session for lines that start with this.
     static let mark = "🔊"
@@ -28,10 +27,11 @@ nonisolated struct SpokenLineScanner: Equatable, Sendable {
         }
     }
 
-    /// The words after the mark, or nil for any other line. Markdown around the mark is ignored.
+    /// The words after the mark, or nil for any other line. Emphasis around the line is dropped.
     static func spoken(_ line: String) -> String? {
         guard let mark = line.range(of: mark), line[..<mark.lowerBound].allSatisfy({ " \t>*-_".contains($0) }) else { return nil }
-        let words = line[mark.upperBound...].trimmingCharacters(in: .whitespaces)
+        let emphasis = line[..<mark.lowerBound].filter { "*_".contains($0) }
+        let words = line[mark.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: emphasis).union(.whitespacesAndNewlines))
         return words.isEmpty ? nil : words
     }
 }

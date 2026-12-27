@@ -94,7 +94,7 @@ final class ControlSession {
         case "message_typed":
             guard isLocal else { return fail(request, "local clients only") }
             guard let id = request.params["id"] as? String else { return fail(request, "id is required") }
-            TypedMessages.finish(id: id, (request.params["failure"] as? String).map { .failed($0) } ?? .typed)
+            TypedMessages.finish(id: id, TypedMessages.Outcome(wire: request.params))
             reply(request, ["ok": true])
         case "session_status": sessionStatus(request)
         case "latest_reply": latestReply(request)
@@ -182,7 +182,7 @@ final class ControlSession {
             switch outcome {
             case .typed: self.reply(request, ["ok": true])
             case .failed(let why): self.fail(request, why, code: "not_typed")
-            case .unknown: self.fail(request, "the Canopy window did not answer; the text may still be in", code: "no_answer")
+            case .unknown: self.fail(request, "Canopy could not tell whether the message went in", code: "no_answer")
             }
         }
     }
