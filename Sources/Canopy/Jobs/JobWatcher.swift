@@ -36,10 +36,10 @@ struct JobSpec: Codable, Equatable {
 
     /// The job id of a background subagent's job, from its Agent `tool_use` id.
     static func agentJobId(toolUseId: String) -> String {
-        let prefix = "agent-"
-        return prefix + String(toolUseId.replacingOccurrences(of: "toolu_", with: "")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(idLimit - prefix.count))
+        return agentIdPrefix + String(toolUseId.replacingOccurrences(of: "toolu_", with: "")
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(idLimit - agentIdPrefix.count))
     }
+    static let agentIdPrefix = "agent-"
     var key: String { Self.key(resumeId: resumeId, id: id) }
 
     /// The watcher's key: a session's jobs are told apart by id. `isValidId` keeps a newline out of an id.

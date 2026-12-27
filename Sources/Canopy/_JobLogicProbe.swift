@@ -346,6 +346,21 @@ enum JobLogicProbe {
         let sameTurnEnds = turn(thinking: false, jobDone: true, actedAt: 1)
         record("job display: a finished job's bars stay through a turn that ends before the row is seen",
                atFinish == (true, true) && sameTurnEnds == (true, true), "\(atFinish) \(sameTurnEnds)")
+        var train = doneJob, agent = JobSnapshot(label: "a", done: 0, total: 0, etaAt: nil, state: .running, stalledSince: nil)
+        (train.id, agent.id) = ("train", JobSpec.agentJobId(toolUseId: "toolu_a"))
+        var trainRunning = running
+        trainRunning.id = "train"
+        func unseen(after steps: [[JobSnapshot]]) -> Bool {
+            var tracker = MacroPadUnreadTracker()
+            for jobs in steps {
+                tracker.update([.init(id: id, isThinking: false, jobs: jobs)], lastInteractedSessionId: nil,
+                               interactionSeq: 0, secondsSincePresence: 1000, isAppActive: false)
+            }
+            return tracker.unseenJobs.contains(id)
+        }
+        record("job display: a job that finishes before a background agent keeps its bar when the agent ends",
+               unseen(after: [[trainRunning, agent], [train, agent], [train]]), "")
+        record("job display: an agent ending marks no finished job", !unseen(after: [[agent], []]), "")
         let acknowledged = turn(thinking: true, jobDone: true, actedAt: 2)
         let laterTurnEnds = turn(thinking: false, jobDone: true, actedAt: 2)
         record("job display: once seen, a later turn marks the row unread without the done bars",

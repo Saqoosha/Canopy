@@ -333,6 +333,16 @@ struct MacroPadUnreadTracker {
     }
 }
 
+extension MacroPadUnreadTracker.Snapshot {
+    /// Leaves subagent jobs out (by id: `JobSnapshot.agent` is not on the wire): the turn that
+    /// reports an agent marks the row, and a running one must not hide that a job finished.
+    init(id: UUID, isThinking: Bool, jobs: [JobSnapshot]) {
+        let own = jobs.filter { !$0.id.hasPrefix(JobSpec.agentIdPrefix) }
+        self.init(id: id, isThinking: isThinking, jobDone: JobDisplay.allDone(own),
+                  doneIds: Set(own.filter { $0.state == .done }.map(\.id)))
+    }
+}
+
 /// Sliding-window count of unexplained reconnects. Split out of
 /// `MacroPadController` for the same reason as `MacroPadUnreadTracker`: it is
 /// pure arithmetic over timestamps, and embedded in the controller a detector
@@ -1007,8 +1017,7 @@ final class MacroPadController {
 
         let outcome = tracker.update(
             openSessions.map {
-                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobDone: JobDisplay.allDone($0.jobs),
-                                              doneIds: Set($0.jobs.filter { $0.state == .done }.map(\.id)))
+                MacroPadUnreadTracker.Snapshot(id: $0.id, isThinking: $0.isThinking, jobs: $0.jobs)
             },
             lastInteractedSessionId: lastInteractedSessionId,
             interactionSeq: interactionSeq,
