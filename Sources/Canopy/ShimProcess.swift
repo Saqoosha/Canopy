@@ -1575,6 +1575,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         if isWorking { return "session busy" }
         if phoneReplyInFlight { return "reply already in flight" }
         if joiningReplyIsDue { return "an earlier message is about to start its turn" }
+        // Its turn has started, but `isWorking` waits for the model's first frame.
+        if controlTurnReplyId != nil { return "an earlier message is being answered" }
         if keepAliveInFlight { return "keep-alive in flight" }
         if !pendingPermissionRequestIds.isEmpty { return "permission request outstanding" }
         if lastAssistantHadAskUserQuestion { return "session is awaiting a user answer" }
@@ -1745,7 +1747,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             return .refused(blocking.reason, code: blocking.code)
         }
         if duringTurn, let replyId,
-           Self.replyMayJoinTurn(turnInFlight: isWorking || phoneReplyInFlight || joiningReplyIsDue, queueIsEmpty: queuedPhoneReplies.isEmpty,
+           Self.replyMayJoinTurn(turnInFlight: isWorking || phoneReplyInFlight || joiningReplyIsDue || controlTurnReplyId != nil,
+                                 queueIsEmpty: queuedPhoneReplies.isEmpty,
                                  keepAliveInFlight: keepAliveInFlight),
            joinTurn(text: text, replyId: replyId) {
             return .joining
