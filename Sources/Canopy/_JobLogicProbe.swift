@@ -348,6 +348,7 @@ enum JobLogicProbe {
                atFinish == (true, true) && sameTurnEnds == (true, true), "\(atFinish) \(sameTurnEnds)")
         var train = doneJob, agent = JobSnapshot(label: "a", done: 0, total: 0, etaAt: nil, state: .running, stalledSince: nil)
         (train.id, agent.id) = ("train", JobSpec.agentJobId(toolUseId: "toolu_a"))
+        agent.agent = true
         var trainRunning = running
         trainRunning.id = "train"
         func unseen(after steps: [[JobSnapshot]]) -> Bool {
@@ -361,6 +362,13 @@ enum JobLogicProbe {
         record("job display: a job that finishes before a background agent keeps its bar when the agent ends",
                unseen(after: [[trainRunning, agent], [train, agent], [train]]), "")
         record("job display: an agent ending marks no finished job", !unseen(after: [[agent], []]), "")
+        var named = train, namedRunning = trainRunning
+        (named.id, namedRunning.id) = ("agent-eval", "agent-eval")
+        record("job display: a canopyctl job whose id starts with agent- still marks the row",
+               unseen(after: [[namedRunning], [named]]), "")
+        let coded = try? JSONDecoder().decode(JobSnapshot.self, from: JSONEncoder().encode(agent))
+        record("job display: the agent flag survives both wires, absent when false",
+               coded?.agent == true && JobSnapshot(wire: agent.wire)?.agent == true && train.wire["agent"] == nil, "")
         let acknowledged = turn(thinking: true, jobDone: true, actedAt: 2)
         let laterTurnEnds = turn(thinking: false, jobDone: true, actedAt: 2)
         record("job display: once seen, a later turn marks the row unread without the done bars",

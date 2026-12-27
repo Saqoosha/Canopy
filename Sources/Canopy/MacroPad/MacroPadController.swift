@@ -334,10 +334,9 @@ struct MacroPadUnreadTracker {
 }
 
 extension MacroPadUnreadTracker.Snapshot {
-    /// Leaves subagent jobs out (by id: `JobSnapshot.agent` is not on the wire): the turn that
-    /// reports an agent marks the row, and a running one must not hide that a job finished.
+    /// Leaves subagent jobs out: the turn that reports an agent marks the row, and a running one must not hide that a job finished.
     init(id: UUID, isThinking: Bool, jobs: [JobSnapshot]) {
-        let own = jobs.filter { !$0.id.hasPrefix(JobSpec.agentIdPrefix) }
+        let own = jobs.filter { !$0.agent }
         self.init(id: id, isThinking: isThinking, jobDone: JobDisplay.allDone(own),
                   doneIds: Set(own.filter { $0.state == .done }.map(\.id)))
     }

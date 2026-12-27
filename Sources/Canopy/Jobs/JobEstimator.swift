@@ -41,7 +41,7 @@ struct JobSnapshot: Hashable {
     var uncounted: Bool = false
     /// When the job was registered. Orders a session's jobs, and is an uncounted job's clock.
     var startedAt: Date? = nil
-    /// A background subagent's job (`JobSpec.agent`): it never holds its session. Not on either wire.
+    /// A background subagent's job (`JobSpec.agent`): it never holds its session.
     var agent: Bool = false
 }
 
