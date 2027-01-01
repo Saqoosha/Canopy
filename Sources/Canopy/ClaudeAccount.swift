@@ -196,8 +196,6 @@ enum ClaudeAccountStore {
 /// CLI 2.1.358). The record stays, so the choice is stored for later starts.
 /// `account-switch.js` sets the variable only on a CLI resuming one of these.
 enum SwitchedAccountSessions {
-    /// Comma-separated ids for the shim, those approved on its login.
-    static let environmentKey = "CANOPY_SWITCHED_SESSIONS"
     /// What the shim sets on the CLI.
     static let cliOverrideKey = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
     static let storageKey = "accountSwitchedSessions"
@@ -224,8 +222,8 @@ enum SwitchedAccountSessions {
         insert([Approval(session: sessionId, account: account?.id ?? "")])
     }
 
-    static func sessions(approvedOn account: ClaudeAccount?) -> [String] {
-        load().filter { $0.account == account?.id ?? "" }.map(\.session)
+    static func isApproved(_ sessionId: String, on account: ClaudeAccount?) -> Bool {
+        load().contains(Approval(session: sessionId, account: account?.id ?? ""))
     }
 
     /// A copy of a conversation may go where the original may. Only for a copy:

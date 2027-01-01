@@ -77,7 +77,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         coordinatorModeEnvKey,
         coordinatorExtraToolsEnvKey,
         // An inherited override would turn the CLI's account check off for every session.
-        SwitchedAccountSessions.environmentKey,
         SwitchedAccountSessions.cliOverrideKey,
     ]
 
@@ -104,13 +103,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         for key in canopyAssignedEnvKeys { scrubbed.removeValue(forKey: key) }
         return scrubbed
     }
-
-    /// The login a local shim's CLIs run on, and the sessions the user moved to it.
-    static func applyLogin(_ account: ClaudeAccount?, to env: inout [String: String]) {
-        if let account { env["CLAUDE_CONFIG_DIR"] = account.configDir }
-        env[SwitchedAccountSessions.environmentKey] = SwitchedAccountSessions.sessions(approvedOn: account).joined(separator: ",")
-    }
-
     weak var webView: WKWebView?
 
     // MARK: - Mirror webviews (multi-client spike)
@@ -3466,9 +3458,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // account sees the default login's settings, hooks and transcripts.
         if let account = claudeAccount {
             ClaudeConfigDirSync.sync(account)
+            env["CLAUDE_CONFIG_DIR"] = account.configDir
             logger.notice("Claude account: \(account.name, privacy: .public)")
         }
-        if remoteHost == nil { Self.applyLogin(claudeAccount, to: &env) }
 
         // Custom API Provider: inject env vars before CLI starts.
         // These are read by the Claude CLI directly (ANTHROPIC_BASE_URL,
@@ -4368,6 +4360,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             dict["request"] = request
         }
 
+        if dict["type"] as? String == "launch_claude", remoteHost == nil, let id = dict["resume"] as? String,
+           SwitchedAccountSessions.isApproved(id, on: claudeAccount) {
+            sendToShim(["type": "approve_account_session", "sessionId": id])
+        }
         sendToShim(["type": "webview_message", "message": dict])
 
         // The launcher's prompt is submitted here, immediately after the spawn
@@ -6038,10 +6034,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
            let copy = (inner["response"] as? [String: Any])?["sessionId"] as? String
         {
             SwitchedAccountSessions.copy(from: source, to: copy)
-            // Before the page hears of the copy, so before it can launch it in this shim.
-            if SwitchedAccountSessions.sessions(approvedOn: claudeAccount).contains(copy) {
-                sendToShim(["type": "approve_account_session", "sessionId": copy])
-            }
         }
 
         let replaySession = ((payload["message"] as? [String: Any])?["requestId"] as? String).flatMap {

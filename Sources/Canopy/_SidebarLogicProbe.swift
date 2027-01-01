@@ -16186,78 +16186,79 @@ enum SidebarLogicProbe {
                 OpenSession(origin: .local(FileManager.default.temporaryDirectory), resumeId: UUID().uuidString,
                             title: "T", project: "p", status: .live, resumeIdIsExistingTranscript: true)
             }
-            // Spelled out: `account-switch.js` reads this key.
-            func listed(on account: ClaudeAccount?) -> String? {
-                var env: [String: String] = [:]
-                ShimProcess.applyLogin(account, to: &env)
-                return env["CANOPY_SWITCHED_SESSIONS"]
-            }
             let moved = row(), untouched = row()
             let movedId = moved.resumeId
             let switchStore = SessionStore()
             switchStore._probeSeedOpenSessions([moved, untouched])
             switchStore.switchAccount(untouched.id, to: nil)
             record("account switch: choosing the login a session is already on approves and restarts nothing",
-                   listed(on: nil) == "" && untouched.restartGeneration == 0)
+                   !SwitchedAccountSessions.isApproved(untouched.resumeId, on: nil) && untouched.restartGeneration == 0)
             switchStore.switchAccount(moved.id, to: work)
             record("account switch: the session restarts on the new login",
                    moved.claudeAccount == work && moved.restartGeneration == 1)
-            record("account switch: shims on that login get the session's id",
-                   listed(on: work) == movedId)
-            record("account switch: shims on a login the user did not choose for it do not",
-                   listed(on: side) == "" && listed(on: nil) == "")
-            var loginEnv: [String: String] = [:]
-            ShimProcess.applyLogin(work, to: &loginEnv)
-            record("account switch: the shim runs on the account's config dir", loginEnv["CLAUDE_CONFIG_DIR"] == work.configDir)
             record("account switch: an inherited override is scrubbed",
-                   ShimProcess.scrubbingCanopyAssignedKeys(["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1",
-                                                            "CANOPY_SWITCHED_SESSIONS": movedId]).isEmpty)
+                   ShimProcess.scrubbingCanopyAssignedKeys(["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"]).isEmpty)
 
-            // Through the shim: a copy follows its source, another conversation does not.
-            func shim(for session: OpenSession) -> (ShimProcess, ProbeRecordingSink) {
-                let shim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, claudeAccount: session.claudeAccount,
+            // Through a shim on each login: what it is told when the page launches a session.
+            func shim(on account: ClaudeAccount?, for session: OpenSession? = nil) -> (shim: ShimProcess, client: ProbeRecordingSink) {
+                let shim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, claudeAccount: account,
                                        resumeIdIsExistingTranscript: true)
                 let client = ProbeRecordingSink()
                 shim.boundSession = session
                 shim.attachMirror(client)
                 return (shim, client)
             }
-            func fork(_ source: String, in pair: (ShimProcess, ProbeRecordingSink)) -> String {
+            func approvedAtLaunch(_ id: String?, on account: ClaudeAccount?) -> Bool {
+                let pair = shim(on: account)
+                defer { pair.shim.detachMirror(pair.client) }
+                var launch: [String: Any] = ["type": "launch_claude", "channelId": "c"]
+                launch["resume"] = id
+                pair.shim.receiveFromMirror(launch, from: pair.client)
+                let sent = pair.shim._probeMessagesToShim
+                guard let at = sent.firstIndex(where: { ($0["message"] as? [String: Any])?["type"] as? String == "launch_claude" }) else { return false }
+                return sent[..<at].contains { $0["type"] as? String == "approve_account_session" && $0["sessionId"] as? String == id }
+            }
+            record("account switch: a shim on the new login is told of the session before it launches",
+                   approvedAtLaunch(movedId, on: work))
+            record("account switch: a shim on a login the user did not choose for it is not",
+                   !approvedAtLaunch(movedId, on: side) && !approvedAtLaunch(movedId, on: nil))
+            record("account switch: another session and a new conversation are not approved",
+                   !approvedAtLaunch(untouched.resumeId, on: work) && !approvedAtLaunch(nil, on: work))
+
+            // A copy follows its source; another conversation shown in the pane does not.
+            let movedPair = shim(on: work, for: moved), untouchedPair = shim(on: nil, for: untouched)
+            func fork(_ source: String, in pair: (shim: ShimProcess, client: ProbeRecordingSink)) -> String {
                 let copy = UUID().uuidString, requestId = UUID().uuidString
-                pair.0.receiveFromMirror(["type": "request", "requestId": requestId,
-                                          "request": ["type": "fork_conversation", "forkedFromSession": source] as [String: Any]],
-                                         from: pair.1)
-                pair.0._probeFromExtension(["type": "response", "requestId": requestId,
-                                            "response": ["type": "fork_conversation_response", "sessionId": copy] as [String: Any]])
+                pair.shim.receiveFromMirror(["type": "request", "requestId": requestId,
+                                             "request": ["type": "fork_conversation", "forkedFromSession": source] as [String: Any]],
+                                            from: pair.client)
+                pair.shim._probeFromExtension(["type": "response", "requestId": requestId,
+                                               "response": ["type": "fork_conversation_response", "sessionId": copy] as [String: Any]])
                 return copy
             }
-            let movedPair = shim(for: moved), untouchedPair = shim(for: untouched)
             let copyId = fork(movedId, in: movedPair)
-            record("account switch: a rewind or fork of the session is approved where the session is, and its shim is told",
-                   listed(on: work) == "\(movedId),\(copyId)" && listed(on: nil) == ""
-                       && movedPair.0._probeMessagesToShim.contains {
-                           $0["type"] as? String == "approve_account_session" && $0["sessionId"] as? String == copyId
-                       })
-            _ = fork(untouched.resumeId, in: untouchedPair)
+            record("account switch: a rewind or fork of the session is approved where the session is",
+                   approvedAtLaunch(copyId, on: work) && !approvedAtLaunch(copyId, on: nil))
+            let untouchedCopy = fork(untouched.resumeId, in: untouchedPair)
             record("account switch: a fork of a session that was never switched is not approved",
-                   listed(on: work) == "\(movedId),\(copyId)" && listed(on: nil) == "")
+                   !approvedAtLaunch(untouchedCopy, on: nil) && !approvedAtLaunch(untouchedCopy, on: work))
             let otherId = UUID().uuidString
-            movedPair.0.receiveFromMirror(["type": "request", "requestId": "probe-state",
-                                           "request": ["type": "update_session_state", "sessionId": otherId] as [String: Any]],
-                                          from: movedPair.1)
+            movedPair.shim.receiveFromMirror(["type": "request", "requestId": "probe-state",
+                                              "request": ["type": "update_session_state", "sessionId": otherId] as [String: Any]],
+                                             from: movedPair.client)
             record("account switch: another conversation opened in the session's pane is not approved",
-                   moved.resumeId == otherId && listed(on: work) == "\(movedId),\(copyId)")
-            movedPair.0.detachMirror(movedPair.1)
-            untouchedPair.0.detachMirror(untouchedPair.1)
+                   moved.resumeId == otherId && !approvedAtLaunch(otherId, on: work))
+            for pair in [movedPair, untouchedPair] { pair.shim.detachMirror(pair.client) }
 
             UserDefaults.standard.removeObject(forKey: switchedKey)
             SwitchedAccountSessions.approve("oldest", on: work)
             for i in 0..<SwitchedAccountSessions.maxEntries { SwitchedAccountSessions.approve("filler-\(i)", on: work) }
             SwitchedAccountSessions.approve("filler-250", on: work)
-            let kept = SwitchedAccountSessions.sessions(approvedOn: work)
+            let kept = UserDefaults.standard.stringArray(forKey: switchedKey) ?? []
             record("account switch: the list is capped, drops the oldest, and holds each approval once",
-                   kept.count == SwitchedAccountSessions.maxEntries && !kept.contains("oldest")
-                       && kept.last == "filler-250" && Set(kept).count == kept.count, "\(kept.count) \(Set(kept).count)")
+                   kept.count == SwitchedAccountSessions.maxEntries && Set(kept).count == kept.count
+                       && !SwitchedAccountSessions.isApproved("oldest", on: work) && SwitchedAccountSessions.isApproved("filler-250", on: work),
+                   "\(kept.count) \(Set(kept).count)")
         }
 
         // MARK: - Claude accounts (multi-account switching)
