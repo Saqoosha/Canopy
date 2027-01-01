@@ -1635,7 +1635,8 @@ final class SessionStore {
             return startHeadlessSession(resumeId: resumeId)
         }
         let provider = options.provider ?? ModelProviderStore.selectedProvider()
-        let accountChoice = self.accountChoice(resuming: isExistingTranscript ? resumeId : nil, customApi: provider)
+        let accountChoice = options.account.map { ClaudeAccountPicker.Choice(account: $0, autoSwitch: nil) }
+            ?? self.accountChoice(resuming: isExistingTranscript ? resumeId : nil, customApi: provider)
         let session = OpenSession(
             id: options.id ?? UUID(),
             origin: .local(directory),
@@ -1647,7 +1648,7 @@ final class SessionStore {
             model: options.model,
             effortLevel: options.effort,
             customApi: provider,
-            claudeAccount: options.account ?? accountChoice.account,
+            claudeAccount: accountChoice.account,
             resumeIdIsExistingTranscript: isExistingTranscript
         )
         // Sent by the launch_claude intercept: a control open launches its own headless channel; an attach's open waits for the attaching webview.
@@ -1657,7 +1658,7 @@ final class SessionStore {
         session.pendingSettledTitle = options.settledTitle
         session.coordinatorMode = options.coordinator
         session.runsShimHere = true
-        if options.account == nil { session.accountAutoSwitch = accountChoice.autoSwitch }
+        session.accountAutoSwitch = accountChoice.autoSwitch
         openSessions.append(session)
         guard let shim = startHeadlessSession(resumeId: resumeId) else {
             // Nobody here asked for this row; a failed start must not leave it behind.
@@ -2638,16 +2639,16 @@ final class SessionStore {
         guard let sessionId, !ShimProcess.sessionUsesCustomEndpoint(customApi) else {
             return launchAccountChoice(customApi: customApi)
         }
-        let account = ClaudeAccountPicker.resumed(
-            chosen: SwitchedAccountSessions.accountIds(for: sessionId),
-            owner: ClaudeSessionHistory.scanForTranscript(sessionId: sessionId).flatMap(ClaudeSessionHistory.ownerLogin(atPath:)),
-            preferred: ClaudeAccountStore.defaultAccount(),
-            accounts: ClaudeAccountStore.load()
-        ) { account in
+        func login(_ account: ClaudeAccount?) -> ClaudeLogin? {
             guard let account else { return ClaudeAccountInfo.current()?.login }
             return ClaudeAccountInfo.cachedInConfigDir(account.configURL)?.login
         }
-        logger.notice("resume account: \(sessionId, privacy: .public) on \(ClaudeAccountPicker.displayName(account), privacy: .public)")
+        let chosen = SwitchedAccountSessions.accountIds(for: sessionId)
+        let owner = ClaudeSessionHistory.scanForTranscript(sessionId: sessionId).flatMap(ClaudeSessionHistory.ownerLogin(atPath:))
+        let account = ClaudeAccountPicker.resumed(chosen: chosen, owner: owner, preferred: ClaudeAccountStore.defaultAccount(),
+                                                  accounts: ClaudeAccountStore.load(), login: login)
+        let began = owner.map { $0 == login(account) ? "this login" : "another login" } ?? "no recorded login"
+        logger.notice("resume account: \(sessionId, privacy: .public) on \(ClaudeAccountPicker.displayName(account), privacy: .public); began on \(began, privacy: .public), \(chosen.count) choice(s) stored")
         return .init(account: account, autoSwitch: nil)
     }
 

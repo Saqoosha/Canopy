@@ -103,15 +103,16 @@ enum ClaudeAccountStore {
     private static let defaultKey = "defaultClaudeAccountId"
 
     /// The sidebar row's context menu is built on every body evaluation, so
-    /// `load()` is too; decode once and drop the copy on `save`.
-    nonisolated(unsafe) private static var cached: [ClaudeAccount]?
+    /// `load()` is too; decode only when the stored bytes change. Settings writes
+    /// them in the GUI, and the daemon has to see that.
+    nonisolated(unsafe) private static var cached: (data: Data, accounts: [ClaudeAccount])?
 
     static func load() -> [ClaudeAccount] {
-        if let cached { return cached }
         guard let data = UserDefaults.standard.data(forKey: accountsKey) else { return [] }
+        if let cached, cached.data == data { return cached.accounts }
         do {
             let accounts = try JSONDecoder().decode([ClaudeAccount].self, from: data)
-            cached = accounts
+            cached = (data, accounts)
             return accounts
         } catch {
             logger.error("Failed to decode Claude accounts: \(error.localizedDescription, privacy: .public)")
@@ -125,7 +126,6 @@ enum ClaudeAccountStore {
             return
         }
         UserDefaults.standard.set(data, forKey: accountsKey)
-        cached = nil
     }
 
     static func account(id: String?) -> ClaudeAccount? {

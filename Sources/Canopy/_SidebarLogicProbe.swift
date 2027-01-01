@@ -16289,7 +16289,13 @@ enum SidebarLogicProbe {
                    reopened(owner: login("ME", "OFFICE")) == work
                        && reopened(owner: login("me", "home"), preferred: side) == nil)
             record("resume account: a login that is not signed in here, or none recorded, leaves the preferred one",
-                   reopened(owner: login("other", "office"), preferred: side) == side && reopened(preferred: side) == side)
+                   reopened(owner: login("other", "office"), preferred: side) == side && reopened(preferred: side) == side
+                       && reopened() == nil)
+            let twin = ClaudeAccount(id: "t", name: "Twin", configDir: "/tmp/t")
+            record("resume account: of two entries on the login it began on, the preferred one is taken",
+                   ClaudeAccountPicker.resumed(chosen: [], owner: login("me", "office"), preferred: twin, accounts: [work, twin]) {
+                       $0 == nil ? nil : login("me", "office")
+                   } == twin)
 
             func owner(_ lines: String...) -> ClaudeLogin? {
                 ClaudeSessionHistory.ownerLogin(in: Data(lines.joined(separator: "\n").utf8))
@@ -16298,7 +16304,7 @@ enum SidebarLogicProbe {
             record("resume account: the owner is read past other records and a cut first line",
                    owner(#"er","accountUuid":"zz"}"#, ownerRow, #"{"type":"user"}"#, "{\"type\":\"assi") == login("a1", "o1"))
             record("resume account: text that quotes an owner record is not one, and an API key session has none",
-                   owner(#"{"type":"user","message":{"content":"{\"type\":\"session-owner\"}"},"x":"session-owner"}"#) == nil
+                   owner(#"{"type":"user","message":{"content":"{\"type\":\"session-owner\"}"},"accountUuid":"zz","x":"session-owner"}"#) == nil
                        && owner(#"{"type":"session-owner","via":"api-key"}"#) == nil)
 
             // Through the store: an account signed in under a temporary config dir, and a transcript it began.
@@ -16307,36 +16313,48 @@ enum SidebarLogicProbe {
             let configDir = fm.temporaryDirectory.appendingPathComponent("canopy-probe-login-\(sessionId)")
             let folder = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects/-canopy-probe-login-\(sessionId)")
             let mine = ClaudeAccount(id: "probe-\(sessionId)", name: "Probe", configDir: configDir.path)
-            let priorAccounts = ClaudeAccountStore.load(), priorDefault = ClaudeAccountStore.defaultAccountId()
-            let recentsKey = "recentDirectories"
-            let priorRecents = UserDefaults.standard.object(forKey: recentsKey)
-            let switchedKey = SwitchedAccountSessions.storageKey
-            let priorSwitched = UserDefaults.standard.stringArray(forKey: switchedKey)
+            let defaults = UserDefaults.standard
+            let accountsKey = "claudeAccounts", switchedKey = SwitchedAccountSessions.storageKey
+            let keys = [accountsKey, "defaultClaudeAccountId", switchedKey, "recentDirectories", "canopy.lastActiveResumeId.v1"]
+            let prior = keys.map { defaults.object(forKey: $0) }
             defer {
-                ClaudeAccountStore.save(priorAccounts)
-                ClaudeAccountStore.setDefault(priorDefault)
-                UserDefaults.standard.set(priorRecents, forKey: recentsKey)
-                UserDefaults.standard.set(priorSwitched, forKey: switchedKey)
+                for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) }
                 try? fm.removeItem(at: configDir)
                 try? fm.removeItem(at: folder)
             }
+            defaults.removeObject(forKey: switchedKey)
             try? fm.createDirectory(at: configDir, withIntermediateDirectories: true)
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
             try? Data(#"{"oauthAccount":{"emailAddress":"p@example.invalid","accountUuid":"probe-a","organizationUuid":"probe-o"}}"#.utf8)
                 .write(to: configDir.appendingPathComponent(".claude.json"))
-            try? Data((#"{"type":"session-owner","accountUuid":"probe-a","organizationUuid":"probe-o"}"# + "\n").utf8)
-                .write(to: folder.appendingPathComponent("\(sessionId).jsonl"))
-            ClaudeAccountStore.save([mine])
+            // The owner sits behind more than one read's worth of older rows, and well before the end.
+            func filler(_ bytes: Int) -> String { String(repeating: #"{"type":"user"}"# + "\n", count: bytes / 16) }
+            let transcript = #"{"type":"session-owner","accountUuid":"old"}"# + "\n" + filler(300 << 10)
+                + #"{"type":"session-owner","accountUuid":"probe-a","organizationUuid":"probe-o"}"# + "\n" + filler(200 << 10)
+            try? Data(transcript.utf8).write(to: folder.appendingPathComponent("\(sessionId).jsonl"))
+
+            ClaudeAccountStore.save([])
+            _ = ClaudeAccountStore.load()
+            defaults.set(try? JSONEncoder().encode([mine]), forKey: accountsKey)
+            record("resume account: an account another process saved is seen without a restart", ClaudeAccountStore.load() == [mine])
             ClaudeAccountStore.setDefault(nil)
             let store = SessionStore()
             let past = store.openNew(directory: fm.temporaryDirectory, resumeId: sessionId)
             record("resume account: a past session opens on the account its transcript began on, with no auto-switch note",
                    past.claudeAccount == mine && past.accountAutoSwitch == nil)
+            ClaudeAccountStore.setDefault(mine.id)
+            past.statusBar.limitHit = RateLimitHit(limitType: "seven_day", resetsAt: Date().addingTimeInterval(3600))
+            let fresh = store.accountChoice(resuming: nil)
+            record("resume account: it stays on its account when that is out of quota, where a new session moves off it",
+                   store.accountChoice(resuming: sessionId) == .init(account: mine, autoSwitch: nil)
+                       && fresh.account == nil && fresh.autoSwitch?.fromName == mine.name)
+            record("resume account: a session nothing is known about opens on the preferred account",
+                   store.accountChoice(resuming: UUID().uuidString) == .init(account: mine, autoSwitch: nil))
+            SwitchedAccountSessions.approve(sessionId, on: mine)
             SwitchedAccountSessions.approve(sessionId, on: nil)
-            record("resume account: after the user moved it to the default login, it opens there",
+            SwitchedAccountSessions.approve(UUID().uuidString, on: mine)
+            record("resume account: moved to an account and then to the default login, it opens on the default login",
                    store.accountChoice(resuming: sessionId) == .init(account: nil, autoSwitch: nil))
-            record("resume account: a new session still takes the launch choice",
-                   store.accountChoice(resuming: nil) == store.launchAccountChoice())
         }
 
         // MARK: - Claude accounts (multi-account switching)
