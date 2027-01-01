@@ -15,9 +15,8 @@ private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "ClaudeAccou
 ///   its own login and an empty one reports `Not logged in` rather than
 ///   falling back to the default credential. Moving the dir loses the login.
 /// - The path must be absolute; the CLI refuses a relative one.
-/// - Transcripts land in `<dir>/projects`, so resuming a session under another
-///   account only works while `projects` is shared — `ClaudeConfigDirSync`
-///   makes it a symlink.
+/// - Transcripts land in `<dir>/projects`, which `ClaudeConfigDirSync` shares
+///   by symlink.
 /// - The extension reads `CLAUDE_CONFIG_DIR` itself and passes no token to the
 ///   CLI, so setting it on the shim is enough for both.
 struct ClaudeAccount: Identifiable, Codable, Equatable, Hashable {
@@ -183,6 +182,64 @@ enum ClaudeAccountStore {
             || meaningful.contains(".claude.json")
             || meaningful.contains(ClaudeConfigDirSync.asideDirName)
             || hasBaseLink
+    }
+}
+
+/// The sessions the user moved to another login (`SessionStore.switchAccount`),
+/// each with the logins they chose for it.
+///
+/// The CLI records in a transcript the login it began on. On another login it
+/// refuses ("this session can't continue on your current sign-in"), and refuses
+/// a `--fork-session` copy too, which keeps the record. With
+/// `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` the session continues under its own
+/// id; `--allow-account-switch` does nothing in stream-json mode (measured on
+/// CLI 2.1.358). The record stays, so the choice is stored for later starts.
+/// `account-switch.js` sets the variable only on a CLI resuming one of these.
+enum SwitchedAccountSessions {
+    /// What the shim sets on the CLI.
+    static let cliOverrideKey = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
+    static let storageKey = "accountSwitchedSessions"
+    static let maxEntries = 500
+
+    /// `<session id> <account id>`, newest last; no account id is the default login.
+    private struct Approval: Equatable {
+        var session: String
+        var account: String
+        var stored: String { "\(session) \(account)" }
+
+        init(session: String, account: String) {
+            self.session = session
+            self.account = account
+        }
+
+        init?(stored: String) {
+            guard let space = stored.firstIndex(of: " ") else { return nil }
+            self.init(session: String(stored[..<space]), account: String(stored[stored.index(after: space)...]))
+        }
+    }
+
+    static func approve(_ sessionId: String, on account: ClaudeAccount?) {
+        insert([Approval(session: sessionId, account: account?.id ?? "")])
+    }
+
+    static func isApproved(_ sessionId: String, on account: ClaudeAccount?) -> Bool {
+        load().contains(Approval(session: sessionId, account: account?.id ?? ""))
+    }
+
+    /// A copy of a conversation may go where the original may. Only for a copy:
+    /// a rewind keeps the original login's record under a new id.
+    static func copy(from source: String, to sessionId: String) {
+        insert(load().filter { $0.session == source }.map { Approval(session: sessionId, account: $0.account) })
+    }
+
+    private static func insert(_ new: [Approval]) {
+        guard !new.isEmpty else { return }
+        let all = load().filter { !new.contains($0) } + new
+        UserDefaults.standard.set(all.suffix(maxEntries).map(\.stored), forKey: storageKey)
+    }
+
+    private static func load() -> [Approval] {
+        (UserDefaults.standard.stringArray(forKey: storageKey) ?? []).compactMap(Approval.init(stored:))
     }
 }
 

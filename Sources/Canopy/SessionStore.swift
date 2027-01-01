@@ -2660,7 +2660,7 @@ final class SessionStore {
         }
         session.claudeAccount = account
         session.accountAutoSwitch = nil
-        if session.resumeIdIsExistingTranscript { session.forkResumeOnAccountSwitch = session.resumeId }
+        SwitchedAccountSessions.approve(session.resumeId, on: account)
         restartSession(id, mirrorsReattach: mirrorsReattach)
     }
 
