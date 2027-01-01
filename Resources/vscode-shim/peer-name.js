@@ -90,4 +90,4 @@ function withoutTitlePersist(chunk) {
   }).join("\n");
 }
 
-module.exports = { cliEnv, withoutTitlePersist };
+module.exports = { cliEnv, resumedId, withoutTitlePersist };

@@ -6,6 +6,7 @@
 const { StringDecoder } = require("node:string_decoder");
 const { tapReadImages } = require("./read-images.js");
 const { cliEnv, withoutTitlePersist } = require("./peer-name.js");
+const { withAccountOverride } = require("./account-switch.js");
 
 // Every CLI spawned, newest last. The extension also starts a short-lived one (cwd
 // `untrusted-start`) after the session's, so "the last spawn" can be a dead process.
@@ -40,7 +41,7 @@ function trackCliSpawn(child_process) {
   child_process.spawn = function (command, args, options) {
     const isCli = Array.isArray(args) && args.includes("--input-format");
     const child = isCli
-      ? origSpawn.call(this, command, args, { ...options, env: cliEnv(args, options) })
+      ? origSpawn.call(this, command, args, { ...options, env: withAccountOverride(args, cliEnv(args, options)) })
       : origSpawn.apply(this, arguments);
     if (isCli) {
       cliChildren = cliChildren.filter(isRunning).concat(child);

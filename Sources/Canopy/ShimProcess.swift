@@ -76,6 +76,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // inherited one would put every session into coordinator mode.
         coordinatorModeEnvKey,
         coordinatorExtraToolsEnvKey,
+        // An inherited override would turn the CLI's account check off for every session.
+        SwitchedAccountSessions.environmentKey,
+        SwitchedAccountSessions.cliOverrideKey,
     ]
 
     /// The CLI's own switch for coordinator mode: the session gets only the
@@ -101,6 +104,13 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         for key in canopyAssignedEnvKeys { scrubbed.removeValue(forKey: key) }
         return scrubbed
     }
+
+    /// The login a local shim's CLIs run on, and the sessions the user moved to it.
+    static func applyLogin(_ account: ClaudeAccount?, to env: inout [String: String]) {
+        if let account { env["CLAUDE_CONFIG_DIR"] = account.configDir }
+        env[SwitchedAccountSessions.environmentKey] = SwitchedAccountSessions.sessions(approvedOn: account).joined(separator: ",")
+    }
+
     weak var webView: WKWebView?
 
     // MARK: - Mirror webviews (multi-client spike)
@@ -390,8 +400,8 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         sendToWebView(message)
     }
 
-    /// Probe-only: the CLI reported `sid` as this session's id.
-    func _probeBackfillResumeId(_ sid: String) { backfillResumeId(sid) }
+    /// Probe-only: what a shim that was never started holds for its stdin.
+    var _probeMessagesToShim: [[String: Any]] { pendingMessages }
     #endif
 
     /// Point this session's `open` at a Mac watching it, or back at this
@@ -2650,6 +2660,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     /// Which session each `get_session_request` in flight asked for.
     private var replaySessionIds: [String: String] = [:]
 
+    /// The session each `fork_conversation` in flight copies: a fork, or a rewind.
+    private var forkSources: [String: String] = [:]
+
     /// Not an older page (`before`), another session, or a subagent's transcript.
     nonisolated static func opensConversation(_ request: [String: Any]?, sessionId: String?) -> Bool {
         guard let request, let sessionId else { return false }
@@ -3453,14 +3466,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         // account sees the default login's settings, hooks and transcripts.
         if let account = claudeAccount {
             ClaudeConfigDirSync.sync(account)
-            env["CLAUDE_CONFIG_DIR"] = account.configDir
             logger.notice("Claude account: \(account.name, privacy: .public)")
         }
-        let switchedAccount = SwitchedAccountSessions.environment(resuming: resumeSessionId)
-        if !switchedAccount.isEmpty {
-            env.merge(switchedAccount) { $1 }
-            logger.notice("Resuming a session the user moved to another login; the CLI's account check is off")
-        }
+        if remoteHost == nil { Self.applyLogin(claudeAccount, to: &env) }
 
         // Custom API Provider: inject env vars before CLI starts.
         // These are read by the Claude CLI directly (ANTHROPIC_BASE_URL,
@@ -3712,7 +3720,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 // agreement cannot: `cjk-emphasis-stream.test.js` pins the JS
                 // side's, and nothing pins this literal or `window.js`'s.
                 // `[keychain-guard]` (keychain-login-guard.js) is read back later for the same reason.
-                if line.hasPrefix("[cjk-emphasis]") || line.hasPrefix("[keychain-guard]") {
+                if line.hasPrefix("[cjk-emphasis]") || line.hasPrefix("[keychain-guard]") || line.hasPrefix("[account-switch]") {
                     logger.notice("[shim] \(line, privacy: .public)")
                 } else {
                     logger.info("[shim] \(line, privacy: .public)")
@@ -4179,6 +4187,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
                 replaySessionIds[requestId] = request["sessionId"] as? String
             }
             if let requestId = dict["requestId"] as? String, msgType == "request",
+               let request = dict["request"] as? [String: Any], request["type"] as? String == "fork_conversation" {
+                forkSources[requestId] = request["forkedFromSession"] as? String
+            }
+            if let requestId = dict["requestId"] as? String, msgType == "request",
                Self.opensConversation(dict["request"] as? [String: Any], sessionId: activeSessionId ?? boundSession?.resumeId) {
                 openingReplayIds.insert(requestId)
             }
@@ -4403,7 +4415,6 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
-        SwitchedAccountSessions.carry(from: stale, to: sid)
         // The id the CLI just reported names a transcript it is writing, so the
         // flag's documented meaning becomes true here. Written immediately
         // beside the id it qualifies: leaving it false is how the field starts
@@ -6020,6 +6031,17 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
            let messages = (inner["response"] as? [String: Any])?["messages"] as? [[String: Any]]
         {
             syncTodo(replayed: messages)
+        }
+
+        if let inner = payload["message"] as? [String: Any], inner["type"] as? String == "response",
+           let source = (inner["requestId"] as? String).flatMap({ forkSources.removeValue(forKey: $0) }),
+           let copy = (inner["response"] as? [String: Any])?["sessionId"] as? String
+        {
+            SwitchedAccountSessions.copy(from: source, to: copy)
+            // Before the page hears of the copy, so before it can launch it in this shim.
+            if SwitchedAccountSessions.sessions(approvedOn: claudeAccount).contains(copy) {
+                sendToShim(["type": "approve_account_session", "sessionId": copy])
+            }
         }
 
         let replaySession = ((payload["message"] as? [String: Any])?["requestId"] as? String).flatMap {

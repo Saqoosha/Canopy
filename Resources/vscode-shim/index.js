@@ -105,6 +105,7 @@ if (process.env.CANOPY_CLI_CWD) {
 
 const { writeStdout, startStdinReader } = require("./protocol.js");
 const { trackCliSpawn, sendSetCwd } = require("./cli-control.js");
+const { approveSession } = require("./account-switch.js");
 
 // Before the extension loads, so its CLI spawn is the one kept.
 trackCliSpawn(require("node:child_process"));
@@ -255,6 +256,8 @@ async function main() {
       window._handleNotificationResponse(msg.requestId, msg.buttonValue);
     } else if (msg.type === "set_cwd") {
       sendSetCwd(msg, writeStdout);
+    } else if (msg.type === "approve_account_session") {
+      approveSession(msg.sessionId);
     }
   });
   stdinRl.on("close", () => {
