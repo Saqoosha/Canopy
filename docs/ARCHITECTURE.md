@@ -171,7 +171,7 @@ Closing a pane and stopping a session are different operations.
 ## Accounts and Usage
 
 - A second Claude login is a `ClaudeAccount`: a name plus a `CLAUDE_CONFIG_DIR`. The CLI keys its Keychain item by that path, so each directory holds its own login. `ClaudeConfigDirSync` links every top-level entry of the base config dir into the account's dir (`projects`, `CLAUDE.md`, rules, hooks, skills) except `.claude.json` and `backups`, and copies the user-scope `mcpServers`. Accounts therefore share everything but the login.
-- A session can be switched between accounts (`switch_account`). When a session hits its limit, `AccountLimitBanner` offers the other logins, and a new session starts on a login with quota left.
+- A session can be switched between accounts (`switch_account`). When a session hits its limit, `AccountLimitBanner` offers the other logins, and a new session starts on a login with quota left. A past session reopens on the login last chosen for it, or the one it began on, whatever its quota.
 - Rate limits are tracked per account (`SharedRateLimitData`). `ClaudeUsageDirect` reads `/api/oauth/usage` so the sidebar bars exist before any session runs. Bars are colored by pace when the reset time is known, and by percent otherwise; an exhausted quota is always red.
 - The context meter's denominator comes from the CLI itself: Canopy loads one Claude Code mod, `Resources/canopy-bridge/`, through `CLAUDE_CODE_PLUGIN_DIRS`. It reports the context window, and the worktree the session is in, as `system/ui_log` frames that `ShimProcess` consumes before anything else sees them.
 - Custom model providers (`ModelProvider`) point a session at any Anthropic-compatible endpoint, with per-tier model mapping.

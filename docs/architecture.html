@@ -535,7 +535,7 @@ footer { margin-top: 60px; padding-top: 22px; border-top: 1px solid var(--line);
     <h2>アカウントと使用量</h2>
     <ul class="plain">
       <li><b>複数のログイン</b>：2 つ目以降の Claude ログインは <code>ClaudeAccount</code>（名前と <code>CLAUDE_CONFIG_DIR</code>）。CLI は Keychain の項目をそのパスで引くので、ディレクトリごとに別のログインになる。<code>ClaudeConfigDirSync</code> が、元の設定ディレクトリの中身（<code>projects</code>、<code>CLAUDE.md</code>、rules、hooks、skills）をアカウントのディレクトリに symlink する。<code>.claude.json</code> と <code>backups</code> は共有しない。だからログイン以外はアカウント間で同じ。</li>
-      <li><b>切り替え</b>：セッションはアカウントを切り替えられる（<code>switch_account</code>）。上限に達したセッションには、ほかのログインを勧めるバナーが出る。新しいセッションは、枠が残っているログインで始まる。</li>
+      <li><b>切り替え</b>：セッションはアカウントを切り替えられる（<code>switch_account</code>）。上限に達したセッションには、ほかのログインを勧めるバナーが出る。新しいセッションは、枠が残っているログインで始まる。過去のセッションは、枠に関係なく、最後に選んだログインか、始めたときのログインで開く。</li>
       <li><b>使用量</b>：レート制限はアカウントごとに持つ。<code>ClaudeUsageDirect</code> が <code>/api/oauth/usage</code> を読むので、セッションが 1 つもなくてもサイドバーにバーが出る。バーの色は、リセット時刻が分かっていればペースで、分からなければ割合で決まる。使い切った枠は常に赤。</li>
       <li><b>コンテキストの上限</b>：コンテキストメーターの分母は CLI 自身の値。Canopy は <code>Resources/canopy-bridge/</code> の Mod を <code>CLAUDE_CODE_PLUGIN_DIRS</code> で CLI に読ませる。Mod はセッションがいる worktree も伝える。Mod が出す <code>system/ui_log</code> フレームは <code>ShimProcess</code> が受け取り、webview には送らない。</li>
     </ul>

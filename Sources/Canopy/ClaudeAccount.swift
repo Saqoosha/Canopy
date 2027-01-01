@@ -78,6 +78,22 @@ enum ClaudeAccountPicker {
                                                     limitLabel: label, resetsAt: resets))
     }
 
+    /// The login a past session reopens on: the last one the user chose for it,
+    /// else the one it began on, else the preferred one. Unlike `pick`, never
+    /// another one for its quota: a conversation goes to another account only
+    /// when the user says so, and `AccountLimitBanner` offers that.
+    static func resumed(chosen: [String], owner: ClaudeLogin?, preferred: ClaudeAccount?,
+                        accounts: [ClaudeAccount], login: (ClaudeAccount?) -> ClaudeLogin?) -> ClaudeAccount? {
+        for id in chosen {
+            if id.isEmpty { return nil }
+            if let account = accounts.first(where: { $0.id == id }) { return account }
+        }
+        // The preferred one first: two entries can be signed in to the same account.
+        let candidates = [preferred, nil] + accounts.map(Optional.some)
+        if let owner, let match = candidates.first(where: { login($0) == owner }) { return match }
+        return preferred
+    }
+
     /// "Default" for the default login, as `AccountLimitBanner` names it.
     static func displayName(_ account: ClaudeAccount?) -> String { account?.name ?? "Default" }
 }
@@ -87,15 +103,16 @@ enum ClaudeAccountStore {
     private static let defaultKey = "defaultClaudeAccountId"
 
     /// The sidebar row's context menu is built on every body evaluation, so
-    /// `load()` is too; decode once and drop the copy on `save`.
-    nonisolated(unsafe) private static var cached: [ClaudeAccount]?
+    /// `load()` is too; decode only when the stored bytes change. Settings writes
+    /// them in the GUI, and the daemon has to see that.
+    nonisolated(unsafe) private static var cached: (data: Data, accounts: [ClaudeAccount])?
 
     static func load() -> [ClaudeAccount] {
-        if let cached { return cached }
         guard let data = UserDefaults.standard.data(forKey: accountsKey) else { return [] }
+        if let cached, cached.data == data { return cached.accounts }
         do {
             let accounts = try JSONDecoder().decode([ClaudeAccount].self, from: data)
-            cached = accounts
+            cached = (data, accounts)
             return accounts
         } catch {
             logger.error("Failed to decode Claude accounts: \(error.localizedDescription, privacy: .public)")
@@ -109,7 +126,6 @@ enum ClaudeAccountStore {
             return
         }
         UserDefaults.standard.set(data, forKey: accountsKey)
-        cached = nil
     }
 
     static func account(id: String?) -> ClaudeAccount? {
@@ -224,6 +240,11 @@ enum SwitchedAccountSessions {
 
     static func isApproved(_ sessionId: String, on account: ClaudeAccount?) -> Bool {
         load().contains(Approval(session: sessionId, account: account?.id ?? ""))
+    }
+
+    /// The accounts chosen for a session, the latest first; "" is the default login.
+    static func accountIds(for sessionId: String) -> [String] {
+        load().filter { $0.session == sessionId }.map(\.account).reversed()
     }
 
     /// A copy of a conversation may go where the original may. Only for a copy:
