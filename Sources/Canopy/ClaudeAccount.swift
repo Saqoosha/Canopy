@@ -78,6 +78,22 @@ enum ClaudeAccountPicker {
                                                     limitLabel: label, resetsAt: resets))
     }
 
+    /// The login a past session reopens on: the last one the user chose for it,
+    /// else the one it began on, else the preferred one. Unlike `pick`, never
+    /// another one for its quota: a conversation goes to another account only
+    /// when the user says so, and `AccountLimitBanner` offers that.
+    static func resumed(chosen: [String], owner: ClaudeLogin?, preferred: ClaudeAccount?,
+                        accounts: [ClaudeAccount], login: (ClaudeAccount?) -> ClaudeLogin?) -> ClaudeAccount? {
+        for id in chosen {
+            if id.isEmpty { return nil }
+            if let account = accounts.first(where: { $0.id == id }) { return account }
+        }
+        // The preferred one first: two entries can be signed in to the same account.
+        let candidates = [preferred, nil] + accounts.map(Optional.some)
+        if let owner, let match = candidates.first(where: { login($0) == owner }) { return match }
+        return preferred
+    }
+
     /// "Default" for the default login, as `AccountLimitBanner` names it.
     static func displayName(_ account: ClaudeAccount?) -> String { account?.name ?? "Default" }
 }
@@ -224,6 +240,11 @@ enum SwitchedAccountSessions {
 
     static func isApproved(_ sessionId: String, on account: ClaudeAccount?) -> Bool {
         load().contains(Approval(session: sessionId, account: account?.id ?? ""))
+    }
+
+    /// The accounts chosen for a session, the latest first; "" is the default login.
+    static func accountIds(for sessionId: String) -> [String] {
+        load().filter { $0.session == sessionId }.map(\.account).reversed()
     }
 
     /// A copy of a conversation may go where the original may. Only for a copy:

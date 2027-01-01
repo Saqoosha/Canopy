@@ -1060,6 +1060,28 @@ enum ClaudeSessionHistory {
         return found
     }
 
+    /// The login a session began on, from its last `session-owner` record. The CLI repeats the
+    /// record: the last 256 KB held one in all 368 of the 400 newest transcripts that had any (2027-01-01).
+    static func ownerLogin(atPath path: String) -> ClaudeLogin? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 256 << 10
+        guard (try? handle.seek(toOffset: size > window ? size - window : 0)) != nil,
+              let data = try? handle.readToEnd() else { return nil }
+        return ownerLogin(in: data)
+    }
+
+    static func ownerLogin(in data: Data) -> ClaudeLogin? {
+        let marker = Data(#""session-owner""#.utf8)
+        for line in data.split(separator: 0x0A).reversed() where line.range(of: marker) != nil {
+            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  json["type"] as? String == "session-owner" else { continue }
+            return ClaudeLogin(json)
+        }
+        return nil
+    }
+
     /// Whether a session whose resolved project directory is GONE should still
     /// appear in the list. `loadAllSessions` otherwise drops any session whose
     /// project path fails `fileExists`, which hid readable sessions launched in

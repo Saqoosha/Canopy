@@ -152,7 +152,8 @@ a folder the transcript is filed under. `model` and `permissionMode` default
 to what the transcript last recorded; pass them to override. `effort` is not
 recorded, so it uses the CLI default unless given. An inherited
 `bypassPermissions` becomes this Mac's default mode while the bypass gate is
-off. `worktreeBranch` cannot be combined with `resumeSessionId`.
+off. The account is the last one chosen for the session, or the one it began
+on. `worktreeBranch` cannot be combined with `resumeSessionId`.
 `initialPrompt` is sent as the next turn.
 
 The result is `{sessionId, key, cwd, alreadyOpen, permissionMode}`, plus

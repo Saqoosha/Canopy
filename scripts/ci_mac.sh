@@ -12,7 +12,7 @@
 set -euo pipefail
 
 # Floors equal the current counts, so a section or test that stops running turns this red.
-EXPECTED_ASSERTIONS=3112
+EXPECTED_ASSERTIONS=3122
 EXPECTED_SEARCH_TESTS=84
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

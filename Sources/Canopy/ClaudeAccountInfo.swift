@@ -3,6 +3,21 @@ import os.log
 
 private let logger = Logger(subsystem: "sh.saqoo.Canopy", category: "ClaudeAccountInfo")
 
+/// A login by the ids the CLI writes both in `.claude.json`'s `oauthAccount`
+/// and in a transcript's `session-owner` record. One account can belong to
+/// several organizations, so both ids count.
+struct ClaudeLogin: Equatable {
+    let accountUuid: String
+    let organizationUuid: String?
+
+    /// Nil without an account id, as for a session that began on an API key.
+    init?(_ record: [String: Any]) {
+        guard let account = record["accountUuid"] as? String, !account.isEmpty else { return nil }
+        accountUuid = account.lowercased()
+        organizationUuid = (record["organizationUuid"] as? String)?.lowercased()
+    }
+}
+
 /// The `oauthAccount` the CLI last recorded in `~/.claude.json` — the Keychain
 /// blob has no email. Normally the signed-in account; a CLI authenticating
 /// with an API key leaves a stale one in place.
@@ -10,6 +25,7 @@ struct ClaudeAccountInfo {
     let email: String
     let displayName: String?
     let organizationName: String?
+    let login: ClaudeLogin?
 
     /// Keyed by mtime: the sidebar footer asks on every body evaluation, the
     /// file changes far less often. A parse failure is cached too, until the
@@ -67,7 +83,8 @@ struct ClaudeAccountInfo {
         }
         return ClaudeAccountInfo(email: email,
                                  displayName: nonEmpty("displayName"),
-                                 organizationName: nonEmpty("organizationName"))
+                                 organizationName: nonEmpty("organizationName"),
+                                 login: ClaudeLogin(account))
     }
 
     @MainActor private static var dirCache: [String: (mtime: Date, info: ClaudeAccountInfo?)] = [:]
