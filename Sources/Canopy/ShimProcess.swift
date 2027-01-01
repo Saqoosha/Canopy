@@ -389,6 +389,9 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
     func _probeFromExtension(_ message: [String: Any]) {
         sendToWebView(message)
     }
+
+    /// Probe-only: the CLI reported `sid` as this session's id.
+    func _probeBackfillResumeId(_ sid: String) { backfillResumeId(sid) }
     #endif
 
     /// Point this session's `open` at a Mac watching it, or back at this
@@ -3453,10 +3456,10 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
             env["CLAUDE_CONFIG_DIR"] = account.configDir
             logger.notice("Claude account: \(account.name, privacy: .public)")
         }
-        // Why: `OpenSession.forkResumeOnAccountSwitch`. Only when this shim resumes that id.
-        if let fork = boundSession?.forkResumeOnAccountSwitch, fork == resumeSessionId, resumeIdIsExistingTranscript {
-            env["CANOPY_FORK_RESUME"] = fork
-            logger.notice("Resuming \(fork, privacy: .public) as a copy on the new login")
+        let switchedAccount = SwitchedAccountSessions.environment(resuming: resumeSessionId)
+        if !switchedAccount.isEmpty {
+            env.merge(switchedAccount) { $1 }
+            logger.notice("Resuming a session the user moved to another login; the CLI's account check is off")
         }
 
         // Custom API Provider: inject env vars before CLI starts.
@@ -4400,8 +4403,7 @@ final class ShimProcess: NSObject, WKScriptMessageHandler, @unchecked Sendable {
         guard let session = boundSession, session.resumeId != sid else { return }
         let stale = session.resumeId
         session.resumeId = sid
-        // The copy has its own id now; the next shim resumes it plainly.
-        if session.forkResumeOnAccountSwitch == stale { session.forkResumeOnAccountSwitch = nil }
+        SwitchedAccountSessions.carry(from: stale, to: sid)
         // The id the CLI just reported names a transcript it is writing, so the
         // flag's documented meaning becomes true here. Written immediately
         // beside the id it qualifies: leaving it false is how the field starts

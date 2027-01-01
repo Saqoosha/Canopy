@@ -16171,6 +16171,58 @@ enum SidebarLogicProbe {
             record("auto-pick: an account's keychain item is the default's plus the path hash",
                    ClaudeAccount(name: "Alt", configDir: "/Users/hiko/.claude-alt").keychainService
                        == "Claude Code-credentials-3dfa023f")
+
+            // Switched sessions: the CLI refuses another login unless the shim passes the override.
+            let switchedKey = SwitchedAccountSessions.storageKey
+            let priorSwitched = UserDefaults.standard.stringArray(forKey: switchedKey)
+            let priorDaemonHosting = OpenSession.localSessionsRunInDaemon
+            OpenSession.localSessionsRunInDaemon = false
+            defer {
+                UserDefaults.standard.set(priorSwitched, forKey: switchedKey)
+                OpenSession.localSessionsRunInDaemon = priorDaemonHosting
+            }
+            UserDefaults.standard.removeObject(forKey: switchedKey)
+            func row(existing: Bool) -> OpenSession {
+                OpenSession(origin: .local(FileManager.default.temporaryDirectory), resumeId: UUID().uuidString,
+                            title: "T", project: "p", status: .live, resumeIdIsExistingTranscript: existing)
+            }
+            let moved = row(existing: true), unsent = row(existing: false), untouched = row(existing: true)
+            let movedId = moved.resumeId
+            let switchStore = SessionStore()
+            switchStore._probeSeedOpenSessions([moved, unsent, untouched])
+            switchStore.switchAccount(untouched.id, to: nil)
+            record("account switch: choosing the login a session is already on turns nothing off",
+                   SwitchedAccountSessions.environment(resuming: untouched.resumeId).isEmpty)
+            switchStore.switchAccount(moved.id, to: work)
+            switchStore.switchAccount(unsent.id, to: work)
+            record("account switch: the session keeps its id and resumes with the CLI's account check off",
+                   moved.resumeId == movedId && moved.claudeAccount == work
+                       && SwitchedAccountSessions.environment(resuming: movedId) == [SwitchedAccountSessions.environmentKey: "1"])
+            record("account switch: a session with no transcript yet needs no override",
+                   unsent.claudeAccount == work && SwitchedAccountSessions.environment(resuming: unsent.resumeId).isEmpty)
+            record("account switch: other sessions and new ones keep the check",
+                   SwitchedAccountSessions.environment(resuming: untouched.resumeId).isEmpty
+                       && SwitchedAccountSessions.environment(resuming: nil).isEmpty)
+
+            let rewoundId = UUID().uuidString
+            let movedShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: true)
+            movedShim.boundSession = moved
+            movedShim._probeBackfillResumeId(rewoundId)
+            record("account switch: the override follows the session to a new transcript id",
+                   moved.resumeId == rewoundId && SwitchedAccountSessions.contains(rewoundId))
+            let untouchedShim = ShimProcess(workingDirectory: FileManager.default.temporaryDirectory, resumeIdIsExistingTranscript: true)
+            untouchedShim.boundSession = untouched
+            let untouchedNewId = UUID().uuidString
+            untouchedShim._probeBackfillResumeId(untouchedNewId)
+            record("account switch: a new id on a session that was never switched gets no override",
+                   untouched.resumeId == untouchedNewId && !SwitchedAccountSessions.contains(untouchedNewId))
+
+            for i in 0..<SwitchedAccountSessions.maxEntries { SwitchedAccountSessions.insert("filler-\(i)") }
+            SwitchedAccountSessions.insert("filler-0")
+            let stored = UserDefaults.standard.stringArray(forKey: switchedKey) ?? []
+            record("account switch: the list is capped, drops the oldest, and holds each id once",
+                   stored.count == SwitchedAccountSessions.maxEntries && !stored.contains(movedId)
+                       && stored.last == "filler-0" && Set(stored).count == stored.count)
         }
 
         // MARK: - Claude accounts (multi-account switching)

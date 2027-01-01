@@ -186,6 +186,46 @@ enum ClaudeAccountStore {
     }
 }
 
+/// Transcript ids of the sessions the user moved to another login
+/// (`SessionStore.switchAccount`).
+///
+/// The CLI records in a transcript the login it began on and never updates it.
+/// On another login it answers every message with "this session can't continue
+/// on your current sign-in", in a `--fork-session` copy too, which keeps the
+/// record. `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` lets the session continue
+/// under its own id; `--allow-account-switch` does not in the extension's spawn
+/// (measured on CLI 2.1.358). Every later start needs the variable again, so the
+/// ids are stored. A session not listed here keeps the CLI's refusal: its
+/// conversation goes to another account only after the user asked for that.
+enum SwitchedAccountSessions {
+    static let environmentKey = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
+    static let storageKey = "accountSwitchedSessionIds"
+    static let maxEntries = 500
+
+    static func contains(_ sessionId: String) -> Bool { load().contains(sessionId) }
+
+    /// Newest last; the oldest ids are dropped past `maxEntries`.
+    static func insert(_ sessionId: String) {
+        let ids = load().filter { $0 != sessionId } + [sessionId]
+        UserDefaults.standard.set(Array(ids.suffix(maxEntries)), forKey: storageKey)
+    }
+
+    /// A rewind gives the conversation a new transcript id, and that copy can keep the original login's record.
+    static func carry(from stale: String, to sessionId: String) {
+        if contains(stale) { insert(sessionId) }
+    }
+
+    /// What a shim resuming `sessionId` adds to its environment.
+    static func environment(resuming sessionId: String?) -> [String: String] {
+        guard let sessionId, contains(sessionId) else { return [:] }
+        return [environmentKey: "1"]
+    }
+
+    private static func load() -> [String] {
+        UserDefaults.standard.stringArray(forKey: storageKey) ?? []
+    }
+}
+
 /// Keeps an account's config dir sharing everything with the default one
 /// except the login itself.
 ///

@@ -103,11 +103,6 @@ if (process.env.CANOPY_CLI_CWD) {
   };
 }
 
-if (process.env.CANOPY_FORK_RESUME) {
-  require("./fork-resume.js").install(require("node:child_process"), process.env.CANOPY_FORK_RESUME,
-    (line) => process.stderr.write(line));
-}
-
 const { writeStdout, startStdinReader } = require("./protocol.js");
 const { trackCliSpawn, sendSetCwd } = require("./cli-control.js");
 
